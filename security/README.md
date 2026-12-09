@@ -30,14 +30,4 @@ published images alike. Bump `version` and `timestamp` with each change.
 
 ## Verifying a release
 
-The image `ghcr.io/oci-sync/oci-sync` carries three attestations as OCI
-referrers, all signed keylessly by the release workflow: SLSA build provenance,
-a CycloneDX SBOM and the Trivy vulnerability report.
-
-```sh
-gh attestation verify oci://ghcr.io/oci-sync/oci-sync:X.Y.Z --repo oci-sync/oci-sync
-gh attestation verify oci://ghcr.io/oci-sync/oci-sync:X.Y.Z --repo oci-sync/oci-sync \
-  --predicate-type https://cyclonedx.org/bom
-```
-
-The GitHub Release has the same SBOM, the scan report and the VEX file.
+See [SECURITY.md](../SECURITY.md#verifying-a-release): signatures and attestations.

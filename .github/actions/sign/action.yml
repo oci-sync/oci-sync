@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# Signs OCI artifacts with cosign keyless, as the calling workflow (Sigstore:
+# Fulcio and Rekor), then verifies the signatures. There is no key to keep: the
+# certificate is issued for the workflow's OIDC identity and lives minutes.
+# SECURITY.md explains how users verify them.
+#
+# The calling job needs `id-token: write` and to be logged in to the registry
+# with docker.
+name: Sign
+description: Sign OCI artifacts with cosign keyless
+
+inputs:
+  references:
+    description: The artifacts to sign, one <repository>@<digest> per line.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      with:
+        cosign-release: v3.1.6
+
+    - name: Sign with cosign keyless
+      shell: bash
+      env:
+        REFERENCES: ${{ inputs.references }}
+      run: |
+        while read -r ref; do
+          [ -n "$ref" ] || continue
+          cosign sign --yes "$ref"
+        done <<<"$REFERENCES"
+
+    # As a user would, with the identity SECURITY.md gives.
+    - name: Verify the signatures
+      shell: bash
+      env:
+        REFERENCES: ${{ inputs.references }}
+      run: |
+        while read -r ref; do
+          [ -n "$ref" ] || continue
+          cosign verify "$ref" --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF" > /dev/null
+          echo "Verified $ref"
+        done <<<"$REFERENCES"

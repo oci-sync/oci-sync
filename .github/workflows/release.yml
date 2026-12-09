@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 
-# Publishes a vX.Y.Z tag, with nothing but the workflow's own GITHUB_TOKEN:
+# Publishes a vX.Y.Z tag, with nothing but the workflow's own GITHUB_TOKEN, and
+# its OIDC token for Sigstore:
 #   ghcr.io/<owner>/oci-sync:X.Y.Z            multi-arch image (amd64, arm64)
 #   oci://ghcr.io/<owner>/charts/oci-sync     Helm chart X.Y.Z
 # The image is pushed by digest first, scanned, and only tagged once the scan
-# passes. SLSA provenance, the CycloneDX SBOM and the vulnerability report are
-# attached to it as signed OCI referrers (keyless, Sigstore).
+# passes and it is signed. SLSA provenance, the CycloneDX SBOM and the
+# vulnerability report are attached to it as signed OCI referrers (keyless,
+# Sigstore). The image and the chart are signed with cosign keyless: see
+# .github/actions/sign and SECURITY.md.
 name: Release
 
 on:
@@ -30,7 +33,7 @@ jobs:
     permissions:
       contents: write # GitHub Release
       packages: write # image and chart on ghcr.io
-      id-token: write # keyless signing of the attestations
+      id-token: write # keyless signing
       attestations: write
       artifact-metadata: write
       security-events: write # SARIF
@@ -128,6 +131,24 @@ jobs:
           predicate-path: vuln.json
           push-to-registry: true
 
+      # The published chart pulls exactly the image that was scanned and attested.
+      - name: Package and push the chart
+        run: |
+          yq -i '.image.repository = strenv(IMAGE) | .image.digest = strenv(DIGEST)' deploy/helm/oci-sync/values.yaml
+          helm package deploy/helm/oci-sync --version "$VERSION" --app-version "$VERSION" -d dist
+          set -o pipefail
+          helm push "dist/oci-sync-$VERSION.tgz" "$CHARTS" 2>&1 | tee push.log
+          digest=$(sed -n 's/^Digest: //p' push.log)
+          [ -n "$digest" ] || { echo "::error::helm push printed no digest"; exit 1; }
+          echo "CHART=${CHARTS#oci://}/oci-sync@$digest" >> "$GITHUB_ENV"
+
+      - name: Sign the image and the chart
+        uses: ./.github/actions/sign
+        with:
+          references: |
+            ${{ env.IMAGE }}@${{ env.DIGEST }}
+            ${{ env.CHART }}
+
       - name: Tag the image
         run: |
           docker buildx imagetools create --tag "$IMAGE:$VERSION" "$IMAGE@$DIGEST"
@@ -135,13 +156,6 @@ jobs:
           if [ "$tagged" != "$DIGEST" ]; then
             echo "::error::$IMAGE:$VERSION is $tagged, expected $DIGEST"; exit 1
           fi
-
-      # The published chart pulls exactly the image that was scanned and attested.
-      - name: Package and push the chart
-        run: |
-          yq -i '.image.repository = strenv(IMAGE) | .image.digest = strenv(DIGEST)' deploy/helm/oci-sync/values.yaml
-          helm package deploy/helm/oci-sync --version "$VERSION" --app-version "$VERSION" -d dist
-          helm push "dist/oci-sync-$VERSION.tgz" "$CHARTS"
 
       - name: Create the GitHub Release
         env:

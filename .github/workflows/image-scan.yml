@@ -8,7 +8,8 @@
 #   ghcr.io/<owner>/oci-sync:main           the latest commit on main
 #   ghcr.io/<owner>/oci-sync:sha-<commit>   each commit, for 30 days
 # These are not releases: no chart, no GitHub Release, and the daily rescan
-# ignores them.
+# ignores them. They are signed with cosign keyless, like a release, but the
+# signature names this workflow, not the release's.
 name: Image scan
 
 on:
@@ -73,7 +74,7 @@ jobs:
     permissions:
       contents: read
       packages: write # the image on ghcr.io
-      id-token: write # keyless signing of the provenance
+      id-token: write # keyless signing of the provenance and the image
       attestations: write
       artifact-metadata: write
     steps:
@@ -113,6 +114,11 @@ jobs:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ env.DIGEST }}
           push-to-registry: true
+
+      - name: Sign
+        uses: ./.github/actions/sign
+        with:
+          references: ${{ env.IMAGE }}@${{ env.DIGEST }}
 
   # Deletes development images older than 30 days: the versions whose every tag
   # is a sha-<commit> tag, with their platform manifests and attestations.
