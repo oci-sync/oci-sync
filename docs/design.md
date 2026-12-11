@@ -98,6 +98,7 @@ flowchart TD
 | D15 | Dependencies pinned by `go.sum`; images pinned by digest | See below. |
 | D16 | OCI Sync sits **in front of** the internal registry, whatever it is. Every registry operation goes through regclient and the OCI Distribution API. A product's own API (Harbor's, for example) may only ever be an option, behind an interface, never required | No migration, and no lock-in to one registry. None is used today. |
 | D17 | Admission attestations are **short-lived**: each expires after `OCISYNC_ATTESTATION_DAYS` (30) or at the end of the earliest accepted risk's last day, whichever is first, and is re-issued before that. A new one supersedes the old on record; nothing is deleted from the registry | Decided on 2026-12-11 (US-03). Kyverno checks one attestation per type and cannot tell which is newest among Notation signatures. An old one must therefore stop verifying by itself, and only its expiry does that. Cost: a revoked risk reaches clusters when the attestation that relied on it expires, and referrers grow with each renewal. |
+| D18 | Risk acceptances are **VEX statements**. The requester picks the status: `affected` (the risk is accepted), `not_affected` with an OpenVEX justification, or `fixed`. Each is validated the same way. `under_investigation` is never chosen: an open request is exported with it. `GET /projects/{id}/vex` exports OpenVEX 0.2.0 or CycloneDX 1.6 VEX of the validated, unexpired entries and the open requests. Each admission attestation that relies on accepted risks comes with a signed OpenVEX in-toto attestation, named in its `vex` | Decided on 2026-12-11 (US-04). Other tools (Dependency-Track, Trivy) read the acceptances without a redesign. Trivy's `--vex oci` reads OpenVEX only as an in-toto attestation, so the referrer is one, signed like the admission attestation. Cost: one more referrer per renewal, and Trivy reads it unverified. |
 
 **D15, Trivy.** Trivy had a supply-chain compromise in March 2026
 (GHSA-69fq-xp46-6x23, GO-2026-4919). The affected Go module range is
@@ -410,6 +411,29 @@ Deployment (phase 8):
     registry's order and keeps the first that verifies, so a superseded one
     that has not expired may still be the one it reads.
 
+111. The image in a VEX statement is `pkg:oci/<last path segment>?repository_url=<registry>/<destination>`,
+    without a digest: an entry covers its package version in every tag of the
+    repository. Trivy and go-vex match a purl without a version to any version.
+112. The packages are purls from the SBOM of the images where the finding is,
+    without qualifiers or subpath: syft and Trivy write `distro` differently,
+    and a VEX qualifier must be a subset of the scanner's. An OS finding names
+    the source package, so it lists every binary package built from it. An
+    entry from before US-04 has none; its export builds one from the finding.
+113. Neither format has approvers or an expiry. OpenVEX has them in
+    `status_notes`; CycloneDX in `analysis.detail` and the `oci-sync:expires`
+    property. `affected` gets an `action_statement` from the treatment; in
+    CycloneDX it is `exploitable`, with `will_not_fix`, `workaround_available`
+    or `update`.
+114. Only `affected` can be mitigated or wait for a fix: a statement that is not
+    affected or fixed is accepted as it is. Not affected can still name
+    mitigations, as `inline_mitigations_already_exist` does.
+115. Trivy reads the first OpenVEX referrer the registry lists and verifies no
+    signature, so after a renewal or revocation it may read an older one. It
+    hides `not_affected` and `fixed` only. The admission attestation remains
+    what a cluster checks.
+116. How Dependency-Track matches the exported packages to its own components
+    is not verified.
+
 ## 5. Data model
 
 | Area | Tables |
@@ -420,8 +444,8 @@ Deployment (phase 8):
 | Rules | `rules`, `rule_versions`, `sync_runs`, `sync_items` |
 | Artifacts | `images`, `image_manifests`, `sboms`, `scans`, `sync_item_images` |
 | Vuln data | `vuln_feeds`, `cve_enrichment` |
-| Risk | `risk_entries`, `risk_assessments` and `risk_decisions` (append-only), `risk_reminders`, `notification_settings`, `notifications` |
-| Trust | `signing_keys`, `signing_tests`, `trust_policies`, `trust_tests`, `pushed_tags`, `signatures`, `push_history` (append-only), `attestations` (append-only: marked as superseded once, never deleted) |
+| Risk | `risk_entries` (with the packages' purls in `components`), `risk_assessments` (with the VEX `status` and `vex_justification`) and `risk_decisions` (append-only), `risk_reminders`, `notification_settings`, `notifications` |
+| Trust | `signing_keys`, `signing_tests`, `trust_policies`, `trust_tests`, `pushed_tags`, `signatures`, `push_history` (append-only), `attestations` (append-only: marked as superseded once, never deleted; with the OpenVEX referrers issued with each) |
 | Cache | `cache_images`, `cache_blobs`, `cache_image_blobs`, `cache_stats` |
 | Interface | `builder_endpoints` |
 | Audit | `audit_log`: append-only, before/after JSONB. The app role has no UPDATE or DELETE grant |

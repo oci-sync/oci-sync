@@ -39,6 +39,27 @@ func (e AssessmentExposure) Valid() bool {
 	}
 }
 
+// Defines values for AssessmentStatus.
+const (
+	Affected    AssessmentStatus = "affected"
+	Fixed       AssessmentStatus = "fixed"
+	NotAffected AssessmentStatus = "not_affected"
+)
+
+// Valid indicates whether the value is a known member of the AssessmentStatus enum.
+func (e AssessmentStatus) Valid() bool {
+	switch e {
+	case Affected:
+		return true
+	case Fixed:
+		return true
+	case NotAffected:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AssessmentTreatment.
 const (
 	Accept   AssessmentTreatment = "accept"
@@ -54,6 +75,33 @@ func (e AssessmentTreatment) Valid() bool {
 	case Mitigate:
 		return true
 	case UntilFix:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AssessmentVexJustification.
+const (
+	ComponentNotPresent                         AssessmentVexJustification = "component_not_present"
+	InlineMitigationsAlreadyExist               AssessmentVexJustification = "inline_mitigations_already_exist"
+	VulnerableCodeCannotBeControlledByAdversary AssessmentVexJustification = "vulnerable_code_cannot_be_controlled_by_adversary"
+	VulnerableCodeNotInExecutePath              AssessmentVexJustification = "vulnerable_code_not_in_execute_path"
+	VulnerableCodeNotPresent                    AssessmentVexJustification = "vulnerable_code_not_present"
+)
+
+// Valid indicates whether the value is a known member of the AssessmentVexJustification enum.
+func (e AssessmentVexJustification) Valid() bool {
+	switch e {
+	case ComponentNotPresent:
+		return true
+	case InlineMitigationsAlreadyExist:
+		return true
+	case VulnerableCodeCannotBeControlledByAdversary:
+		return true
+	case VulnerableCodeNotInExecutePath:
+		return true
+	case VulnerableCodeNotPresent:
 		return true
 	default:
 		return false
@@ -922,22 +970,38 @@ type ArchivedRequest struct {
 
 // Assessment defines model for Assessment.
 type Assessment struct {
-	ExpiresOn     openapi_types.Date `json:"expiresOn"`
-	Exposure      AssessmentExposure `json:"exposure"`
-	Impact        int                `json:"impact"`
-	Justification string             `json:"justification"`
+	ExpiresOn openapi_types.Date `json:"expiresOn"`
+	Exposure  AssessmentExposure `json:"exposure"`
+	Impact    int                `json:"impact"`
+
+	// Justification Free text
+	Justification string `json:"justification"`
 
 	// Likelihood After mitigations
-	Likelihood  int                 `json:"likelihood"`
-	Mitigations *string             `json:"mitigations,omitempty"`
-	Treatment   AssessmentTreatment `json:"treatment"`
+	Likelihood  int     `json:"likelihood"`
+	Mitigations *string `json:"mitigations,omitempty"`
+
+	// Status What VEX will say. affected: the image is exposed and the risk is accepted. not_affected: it cannot be exploited here, for the reason vexJustification gives. fixed: the installed version has the fix, although the scanner says otherwise. Each needs the same validation.
+	Status *AssessmentStatus `json:"status,omitempty"`
+
+	// Treatment For affected only; otherwise accept
+	Treatment AssessmentTreatment `json:"treatment"`
+
+	// VexJustification OpenVEX's justification, required for not_affected and only for it
+	VexJustification *AssessmentVexJustification `json:"vexJustification,omitempty"`
 }
 
 // AssessmentExposure defines model for Assessment.Exposure.
 type AssessmentExposure string
 
-// AssessmentTreatment defines model for Assessment.Treatment.
+// AssessmentStatus What VEX will say. affected: the image is exposed and the risk is accepted. not_affected: it cannot be exploited here, for the reason vexJustification gives. fixed: the installed version has the fix, although the scanner says otherwise. Each needs the same validation.
+type AssessmentStatus string
+
+// AssessmentTreatment For affected only; otherwise accept
 type AssessmentTreatment string
+
+// AssessmentVexJustification OpenVEX's justification, required for not_affected and only for it
+type AssessmentVexJustification string
 
 // AssessmentVersion defines model for AssessmentVersion.
 type AssessmentVersion struct {
@@ -1701,7 +1765,10 @@ type RiskEntry struct {
 	Assessment Assessment `json:"assessment"`
 
 	// ByManager A risk manager adjusted the assessment
-	ByManager   bool                `json:"byManager"`
+	ByManager bool `json:"byManager"`
+
+	// Components The packages as purls: for a distribution, the binary packages of the source package
+	Components  []string            `json:"components"`
 	CreatedAt   time.Time           `json:"createdAt"`
 	Family      string              `json:"family"`
 	Fixed       *string             `json:"fixed,omitempty"`
@@ -2174,6 +2241,11 @@ type ProposeScheduleParams struct {
 // ProposeScheduleParamsPreset defines parameters for ProposeSchedule.
 type ProposeScheduleParamsPreset string
 
+// ExportVEXParams defines parameters for ExportVEX.
+type ExportVEXParams struct {
+	Format *string `form:"format,omitempty" json:"format,omitempty"`
+}
+
 // SearchParams defines parameters for Search.
 type SearchParams struct {
 	Q string `form:"q" json:"q"`
@@ -2577,6 +2649,9 @@ type ServerInterface interface {
 
 	// (PUT /projects/{projectId}/settings/registries/{registryId})
 	AllowRegistry(w http.ResponseWriter, r *http.Request, projectId ProjectId, registryId RegistryId)
+	// ExportVEX What the project says about its findings, as VEX
+	// (GET /projects/{projectId}/vex)
+	ExportVEX(w http.ResponseWriter, r *http.Request, projectId ProjectId, params ExportVEXParams)
 
 	// (GET /risks/decisions)
 	ListMyDecisions(w http.ResponseWriter, r *http.Request)
@@ -3104,6 +3179,12 @@ func (_ Unimplemented) DisallowRegistry(w http.ResponseWriter, r *http.Request, 
 
 // (PUT /projects/{projectId}/settings/registries/{registryId})
 func (_ Unimplemented) AllowRegistry(w http.ResponseWriter, r *http.Request, projectId ProjectId, registryId RegistryId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ExportVEX What the project says about its findings, as VEX
+// (GET /projects/{projectId}/vex)
+func (_ Unimplemented) ExportVEX(w http.ResponseWriter, r *http.Request, projectId ProjectId, params ExportVEXParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -6018,6 +6099,48 @@ func (siw *ServerInterfaceWrapper) AllowRegistry(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// ExportVEX operation middleware
+func (siw *ServerInterfaceWrapper) ExportVEX(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectId" -------------
+	var projectId ProjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectId", chi.URLParam(r, "projectId"), &projectId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ExportVEXParams
+
+	// ------------- Optional query parameter "format" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "format", r.URL.Query(), &params.Format, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "format"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "format", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ExportVEX(w, r, projectId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListMyDecisions operation middleware
 func (siw *ServerInterfaceWrapper) ListMyDecisions(w http.ResponseWriter, r *http.Request) {
 
@@ -6335,6 +6458,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/projects/{projectId}/risk-register.pdf", wrapper.ExportRegisterPDF)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/projects/{projectId}/vex", wrapper.ExportVEX)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/risks/decisions", wrapper.ListMyDecisions)
@@ -10448,6 +10574,60 @@ func (response AllowRegistrydefaultJSONResponse) VisitAllowRegistryResponse(w ht
 	return err
 }
 
+type ExportVEXRequestObject struct {
+	ProjectId ProjectId `json:"projectId"`
+	Params    ExportVEXParams
+}
+
+type ExportVEXResponseObject interface {
+	VisitExportVEXResponse(w http.ResponseWriter) error
+}
+
+type ExportVEX200JSONResponse map[string]interface{}
+
+func (response ExportVEX200JSONResponse) VisitExportVEXResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExportVEX200ApplicationVndCyclonedxPlusJSONResponse map[string]interface{}
+
+func (response ExportVEX200ApplicationVndCyclonedxPlusJSONResponse) VisitExportVEXResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/vnd.cyclonedx+json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExportVEXdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ExportVEXdefaultJSONResponse) VisitExportVEXResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListMyDecisionsRequestObject struct {
 }
 
@@ -10875,6 +11055,9 @@ type StrictServerInterface interface {
 
 	// (PUT /projects/{projectId}/settings/registries/{registryId})
 	AllowRegistry(ctx context.Context, request AllowRegistryRequestObject) (AllowRegistryResponseObject, error)
+	// ExportVEX What the project says about its findings, as VEX
+	// (GET /projects/{projectId}/vex)
+	ExportVEX(ctx context.Context, request ExportVEXRequestObject) (ExportVEXResponseObject, error)
 
 	// (GET /risks/decisions)
 	ListMyDecisions(ctx context.Context, request ListMyDecisionsRequestObject) (ListMyDecisionsResponseObject, error)
@@ -13759,6 +13942,33 @@ func (sh *strictHandler) AllowRegistry(w http.ResponseWriter, r *http.Request, p
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(AllowRegistryResponseObject); ok {
 		if err := validResponse.VisitAllowRegistryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ExportVEX operation middleware
+func (sh *strictHandler) ExportVEX(w http.ResponseWriter, r *http.Request, projectId ProjectId, params ExportVEXParams) {
+	var request ExportVEXRequestObject
+
+	request.ProjectId = projectId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ExportVEX(ctx, request.(ExportVEXRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ExportVEX")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ExportVEXResponseObject); ok {
+		if err := validResponse.VisitExportVEXResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

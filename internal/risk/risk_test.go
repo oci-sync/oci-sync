@@ -12,6 +12,7 @@ import (
 
 	"ocisync/internal/policy"
 	"ocisync/internal/scan"
+	"ocisync/internal/vex"
 )
 
 var (
@@ -28,7 +29,7 @@ func day(s string) time.Time {
 }
 
 func good() Assessment {
-	return Assessment{Exposure: "internal", Likelihood: 2, Impact: 3, Mitigations: "", Treatment: Accept, Justification: "not reachable from outside", Expires: day("2027-03-01")}
+	return Assessment{Status: vex.Affected, Exposure: "internal", Likelihood: 2, Impact: 3, Mitigations: "", Treatment: Accept, Justification: "not reachable from outside", Expires: day("2027-03-01")}
 }
 
 func TestCheck(t *testing.T) {
@@ -39,6 +40,13 @@ func TestCheck(t *testing.T) {
 		"high for 8 months": func(a *Assessment) { a.Likelihood, a.Impact, a.Expires = 4, 4, day("2027-07-29") },
 		"mitigated":         func(a *Assessment) { a.Treatment, a.Mitigations = Mitigate, "blocked by the firewall" },
 		"until fix":         func(a *Assessment) { a.Treatment = UntilFix },
+		"not affected": func(a *Assessment) {
+			a.Status, a.VEXJustification = vex.NotAffected, "vulnerable_code_not_in_execute_path"
+		},
+		"not affected, with what mitigates it": func(a *Assessment) {
+			a.Status, a.VEXJustification, a.Mitigations = vex.NotAffected, "inline_mitigations_already_exist", "seccomp blocks the call"
+		},
+		"fixed": func(a *Assessment) { a.Status = vex.Fixed },
 	}
 	for name, fn := range ok {
 		a := good()
@@ -61,6 +69,20 @@ func TestCheck(t *testing.T) {
 		"no justification": func(a *Assessment) { a.Justification = "" }, "blank justification": func(a *Assessment) { a.Justification = strings.Repeat(" ", 50) },
 		"long justification": func(a *Assessment) { a.Justification = strings.Repeat("x", 4001) }, "long mitigations": func(a *Assessment) { a.Mitigations = strings.Repeat("x", 4001) },
 		"mitigate without mitigations": func(a *Assessment) { a.Treatment = Mitigate },
+		"no status":                    func(a *Assessment) { a.Status = "" },
+		"under investigation":          func(a *Assessment) { a.Status = vex.UnderInvestigation },
+		"not affected without a code":  func(a *Assessment) { a.Status = vex.NotAffected },
+		"not affected, unknown code":   func(a *Assessment) { a.Status, a.VEXJustification = vex.NotAffected, "trust_me" },
+		"affected with a code":         func(a *Assessment) { a.VEXJustification = "component_not_present" },
+		"fixed with a code":            func(a *Assessment) { a.Status, a.VEXJustification = vex.Fixed, "component_not_present" },
+		"fixed, waiting for a fix":     func(a *Assessment) { a.Status, a.Treatment = vex.Fixed, UntilFix },
+		"not affected, mitigated": func(a *Assessment) {
+			a.Status, a.VEXJustification, a.Treatment, a.Mitigations = vex.NotAffected, "inline_mitigations_already_exist", Mitigate, "seccomp"
+		},
+		// What makes the residual risk too high to accept holds whatever the status.
+		"not affected, critical": func(a *Assessment) {
+			a.Status, a.VEXJustification, a.Likelihood, a.Impact = vex.NotAffected, "component_not_present", 5, 5
+		},
 	} {
 		a := good()
 		if fn(&a); a.Check(pol, today) == nil {

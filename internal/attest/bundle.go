@@ -26,10 +26,15 @@ func Bundle(statement, signature []byte, keyHint string) ([]byte, error) {
 
 // BundleAnnotations are those cosign v3 puts on an attestation's manifest, by
 // which it finds attestations of a predicate type.
-func BundleAnnotations(issued time.Time) map[string]string {
+func BundleAnnotations(issued time.Time, predicateType string) map[string]string {
 	return map[string]string{
 		"dev.sigstore.bundle.content":       "dsse-envelope",
-		"dev.sigstore.bundle.predicateType": PredicateType,
+		"dev.sigstore.bundle.predicateType": predicateType,
+		PredicateTypeAnnotation:             predicateType,
 		"org.opencontainers.image.created":  issued.UTC().Format(time.RFC3339),
 	}
 }
+
+// PredicateTypeAnnotation says what an attestation referrer holds, so that a
+// client can pick one without fetching the others. Trivy picks OpenVEX by it.
+const PredicateTypeAnnotation = "in-toto.io/predicate-type"

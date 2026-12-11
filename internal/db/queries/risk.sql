@@ -4,8 +4,8 @@ UPDATE platform_settings SET policy = $1;
 UPDATE projects SET policy = $2 WHERE id = $1;
 
 -- name: CreateRiskEntry :one
-INSERT INTO risk_entries (project_id, registry_id, registry, repository, vuln, family, package, version, fixed, severity, kev, state, expires_on, renews, requested_by, requester)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending', $12, $13, $14, $15) RETURNING *;
+INSERT INTO risk_entries (project_id, registry_id, registry, repository, vuln, family, package, version, fixed, severity, kev, state, expires_on, renews, requested_by, requester, components)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending', $12, $13, $14, $15, $16) RETURNING *;
 -- name: RiskEntry :one
 SELECT * FROM risk_entries WHERE id = $1;
 -- name: ProjectRiskEntry :one
@@ -25,8 +25,8 @@ UPDATE risk_entries SET state = 'withdrawn', decided_at = now() WHERE state IN (
   AND project_id = $1 AND registry_id = $2 AND repository = $3 AND vuln = $4 AND family = $5 AND package = $6 AND version = $7
 RETURNING id;
 -- name: AddAssessment :exec
-INSERT INTO risk_assessments (entry_id, version, author_id, author, by_manager, exposure, likelihood, impact, mitigations, treatment, justification, expires_on)
-VALUES ($1, (SELECT coalesce(max(version), 0) + 1 FROM risk_assessments WHERE entry_id = $1), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);
+INSERT INTO risk_assessments (entry_id, version, author_id, author, by_manager, exposure, likelihood, impact, mitigations, treatment, justification, expires_on, status, vex_justification)
+VALUES ($1, (SELECT coalesce(max(version), 0) + 1 FROM risk_assessments WHERE entry_id = $1), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);
 -- name: Assessments :many
 SELECT * FROM risk_assessments WHERE entry_id = $1 ORDER BY version;
 -- name: LatestAssessment :one
@@ -47,6 +47,21 @@ FROM risk_entries e JOIN projects p ON p.id = e.project_id
 JOIN risk_assessments a ON a.entry_id = e.id AND a.version = (SELECT max(x.version) FROM risk_assessments x WHERE x.entry_id = e.id)
 WHERE e.project_id = ANY(sqlc.arg(projects)::uuid[]) AND (sqlc.arg(all_states)::boolean OR e.state IN ('pending', 'pending_second', 'validated'))
 ORDER BY e.created_at DESC, e.id;
+-- name: VEXStatements :many
+-- What a project says today about its findings (US-04): every entry that is
+-- validated, and every open request, that has not expired. The destination is
+-- the registry's as it is now, as the pipeline computes it.
+SELECT e.id, e.registry_id, e.repository, e.vuln, e.family, e.package, e.version, e.fixed, e.state, e.expires_on, e.requester, e.components, e.created_at, e.decided_at,
+    coalesce(g.alias, e.registry)::text AS alias, coalesce(g.url, '')::text AS url,
+    a.justification, a.status, a.vex_justification, a.treatment, a.mitigations,
+    array(SELECT d.actor FROM risk_decisions d WHERE d.entry_id = e.id AND d.action = 'validated' ORDER BY d.id)::text[] AS approvers
+FROM risk_entries e
+LEFT JOIN registries g ON g.id = e.registry_id
+JOIN risk_assessments a ON a.entry_id = e.id AND a.version = (SELECT max(x.version) FROM risk_assessments x WHERE x.entry_id = e.id)
+WHERE e.project_id = $1 AND e.state IN ('pending', 'pending_second', 'validated') AND e.expires_on >= sqlc.arg(today)::date
+ORDER BY e.repository, e.vuln, e.package, e.version, e.id;
+-- name: ImageInventory :one
+SELECT inventory FROM images WHERE id = $1;
 -- name: RepositoryRisks :many
 -- Everything that could let a finding of one repository through the gate.
 SELECT e.*, array(SELECT d.actor_id FROM risk_decisions d WHERE d.entry_id = e.id AND d.action = 'validated')::uuid[] AS validator_ids

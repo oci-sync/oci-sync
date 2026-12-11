@@ -20,6 +20,8 @@ export function commonStart(items: S['InboxItem'][]): S['Assessment'] {
     treatment: same(all.map((a) => a.treatment)) ? all[0].treatment : 'mitigate',
     mitigations: text(all.map((a) => a.mitigations)), justification: text(all.map((a) => a.justification)),
     expiresOn: all.map((a) => a.expiresOn).sort()[0],
+    // Anything else is for the requester to say.
+    status: 'affected',
   }
 }
 

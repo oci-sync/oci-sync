@@ -42,6 +42,9 @@ type Attestation struct {
 	Supersedes       *uuid.UUID
 	SupersededAt     *time.Time
 	SupersededReason string
+	VexManifest      string
+	VexSignature     string
+	VexBundle        string
 }
 
 type AuditLog struct {
@@ -309,19 +312,21 @@ type RegistryTest struct {
 }
 
 type RiskAssessment struct {
-	EntryID       uuid.UUID
-	Version       int32
-	AuthorID      uuid.UUID
-	Author        string
-	ByManager     bool
-	Exposure      string
-	Likelihood    int32
-	Impact        int32
-	Mitigations   string
-	Treatment     string
-	Justification string
-	ExpiresOn     time.Time
-	CreatedAt     time.Time
+	EntryID          uuid.UUID
+	Version          int32
+	AuthorID         uuid.UUID
+	Author           string
+	ByManager        bool
+	Exposure         string
+	Likelihood       int32
+	Impact           int32
+	Mitigations      string
+	Treatment        string
+	Justification    string
+	ExpiresOn        time.Time
+	CreatedAt        time.Time
+	Status           string
+	VexJustification string
 }
 
 type RiskDecision struct {
@@ -354,6 +359,7 @@ type RiskEntry struct {
 	Requester   string
 	CreatedAt   time.Time
 	DecidedAt   *time.Time
+	Components  []string
 }
 
 type RiskManagerAssignment struct {

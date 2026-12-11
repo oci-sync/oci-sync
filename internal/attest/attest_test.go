@@ -33,8 +33,13 @@ func full() Statement {
 			Evidence: []Evidence{{Platform: "linux/amd64", Digest: "sha256:" + strings.Repeat("d", 64),
 				SBOMs:      []Ref{{"application/vnd.cyclonedx+json", "sha256:" + strings.Repeat("e", 64)}, {"application/spdx+json", "sha256:" + strings.Repeat("f", 64)}},
 				ScanReport: &Ref{"application/vnd.ocisync.scan-report.v1+json", "sha256:" + strings.Repeat("1", 64)}}},
-			Risks: []Risk{{ID: uuid.MustParse("8f1d2a3b-0c4d-4e5f-8a9b-0c1d2e3f4a5b"), CVE: "CVE-2026-1001", Family: "apk", Package: "openssl", Version: "3.1.0-r0",
-				Severity: "high", Justification: "The service has no TLS listener.", Requester: "olivia", Approvers: []string{"rene"}, Expires: "2027-01-31"}},
+			Risks: []Risk{{ID: uuid.MustParse("8f1d2a3b-0c4d-4e5f-8a9b-0c1d2e3f4a5b"), CVE: "CVE-2026-1001", Family: "os", Package: "openssl", Version: "3.1.0-r0",
+				Severity: "high", Status: "affected", Components: []string{"pkg:apk/alpine/libssl3@3.1.0-r0"}, Justification: "The service has no TLS listener.",
+				Requester: "olivia", Approvers: []string{"rene"}, Expires: "2027-01-31"},
+				{ID: uuid.MustParse("9f1d2a3b-0c4d-4e5f-8a9b-0c1d2e3f4a5b"), CVE: "CVE-2026-1002", Family: "npm", Package: "lodash", Version: "4.17.0", Severity: "critical", KEV: true,
+					Status: "not_affected", VEXJustification: "vulnerable_code_not_in_execute_path", Components: []string{"pkg:npm/lodash@4.17.0"},
+					Justification: "Only the CLI imports it.", Requester: "olivia", Approvers: []string{"rene", "rita"}, Expires: "2027-01-31"}},
+			VEX:       &Ref{"application/vnd.in-toto+json", "sha256:" + strings.Repeat("3", 64)},
 			Timestamp: now, ValidUntil: now.Add(30 * day),
 			Supersedes: &Supersedes{Digest: "sha256:" + strings.Repeat("2", 64), Reason: "renewed before it expires"},
 			OCISync:    OCISync{Version: "1.4.0"},
@@ -69,7 +74,7 @@ func schema(t *testing.T) *jsonschema.Schema {
 func TestSchema(t *testing.T) {
 	s := schema(t)
 	minimal := full()
-	minimal.Predicate.Evidence, minimal.Predicate.Risks, minimal.Predicate.Supersedes, minimal.Predicate.Policy.Trust.Policies = nil, nil, nil, nil
+	minimal.Predicate.Evidence, minimal.Predicate.Risks, minimal.Predicate.Supersedes, minimal.Predicate.Policy.Trust.Policies, minimal.Predicate.VEX = nil, nil, nil, nil, nil
 	minimal.Predicate.Gates = []Gate{{GateVulns, false, "1 finding without a valid accepted risk"}}
 	minimal.Predicate.Admitted = false
 	for name, st := range map[string]Statement{"full": full(), "minimal": minimal} {
@@ -86,24 +91,40 @@ func TestSchema(t *testing.T) {
 			t.Errorf("%s: read back %+v %v", name, back, err)
 		}
 	}
-	// The schema is strict: a field nobody declared is refused.
-	raw, _ := Marshal(full())
-	raw = bytes.Replace(raw, []byte(`"admitted":true`), []byte(`"admitted":true,"extra":1`), 1)
-	doc, _ := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
-	if s.Validate(doc) == nil {
-		t.Error("an undeclared field passes the schema")
+	// The schema is strict: a field nobody declared is refused, and a
+	// justification code goes with not_affected only.
+	good, _ := Marshal(full())
+	for name, change := range map[string][2]string{
+		"an undeclared field":         {`"admitted":true`, `"admitted":true,"extra":1`},
+		"not_affected without a code": {`"vexJustification":"vulnerable_code_not_in_execute_path",`, ``},
+		"affected with a code":        {`"status":"affected",`, `"status":"affected","vexJustification":"component_not_present",`},
+		"an unknown status":           {`"status":"affected"`, `"status":"accepted"`},
+		"no packages":                 {`"components":["pkg:npm/lodash@4.17.0"]`, `"components":[]`},
+	} {
+		raw := bytes.Replace(good, []byte(change[0]), []byte(change[1]), 1)
+		if bytes.Equal(raw, good) {
+			t.Fatalf("%s: nothing was changed", name)
+		}
+		doc, _ := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+		if s.Validate(doc) == nil {
+			t.Errorf("%s passes the schema", name)
+		}
 	}
 }
 
 func TestMarshalRefuses(t *testing.T) {
 	for name, edit := range map[string]func(*Statement){
-		"no subject":           func(s *Statement) { s.Subject = nil },
-		"two subjects":         func(s *Statement) { s.Subject = append(s.Subject, s.Subject[0]) },
-		"a short digest":       func(s *Statement) { s.Subject[0].Digest["sha256"] = "abc" },
-		"no gate":              func(s *Statement) { s.Predicate.Gates = nil },
-		"admitted with a fail": func(s *Statement) { s.Predicate.Gates[1].Passed = false },
-		"refused without fail": func(s *Statement) { s.Predicate.Admitted = false },
-		"valid before issued":  func(s *Statement) { s.Predicate.ValidUntil = s.Predicate.Timestamp },
+		"no subject":            func(s *Statement) { s.Subject = nil },
+		"two subjects":          func(s *Statement) { s.Subject = append(s.Subject, s.Subject[0]) },
+		"a short digest":        func(s *Statement) { s.Subject[0].Digest["sha256"] = "abc" },
+		"no gate":               func(s *Statement) { s.Predicate.Gates = nil },
+		"admitted with a fail":  func(s *Statement) { s.Predicate.Gates[1].Passed = false },
+		"refused without fail":  func(s *Statement) { s.Predicate.Admitted = false },
+		"valid before issued":   func(s *Statement) { s.Predicate.ValidUntil = s.Predicate.Timestamp },
+		"a risk without status": func(s *Statement) { s.Predicate.Risks[0].Status = "" },
+		"not_affected, no code": func(s *Statement) { s.Predicate.Risks[1].VEXJustification = "" },
+		"affected with a code":  func(s *Statement) { s.Predicate.Risks[0].VEXJustification = "component_not_present" },
+		"a risk without purl":   func(s *Statement) { s.Predicate.Risks[0].Components = nil },
 	} {
 		s := full()
 		edit(&s)

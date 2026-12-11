@@ -38,7 +38,7 @@ export function DecisionDialog({ entry, action, close }: { entry: S['RiskEntry']
           } catch (x) { setError(x) } finally { setBusy(false) }
         }}>
           <div className="grid gap-6 md:grid-cols-2">
-            <Facts items={[['Requested by', entry.requester], ['Exposure', word(a.exposure)], ['Treatment', word(a.treatment)], ['Expires on', a.expiresOn], ['Fixed in', entry.fixed || 'No fix available'], ['Validated by', entry.validators.join(', ') || 'nobody yet'],
+            <Facts items={[['Requested by', entry.requester], ['Status', word(a.status ?? 'affected') + (a.vexJustification ? `: ${word(a.vexJustification).toLowerCase()}` : '')], ['Exposure', word(a.exposure)], ['Treatment', word(a.treatment)], ['Expires on', a.expiresOn], ['Fixed in', entry.fixed || 'No fix available'], ['Validated by', entry.validators.join(', ') || 'nobody yet'],
               ['Mitigations', a.mitigations || 'None given'], ['Justification', a.justification]]} />
             <div className="space-y-3">
               <Matrix l={adjust ? l : a.likelihood} i={adjust ? i : a.impact} policy={policy} pick={adjust ? (x, y) => { setL(x); setI(y) } : undefined} />

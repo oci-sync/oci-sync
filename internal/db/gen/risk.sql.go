@@ -13,22 +13,24 @@ import (
 )
 
 const addAssessment = `-- name: AddAssessment :exec
-INSERT INTO risk_assessments (entry_id, version, author_id, author, by_manager, exposure, likelihood, impact, mitigations, treatment, justification, expires_on)
-VALUES ($1, (SELECT coalesce(max(version), 0) + 1 FROM risk_assessments WHERE entry_id = $1), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+INSERT INTO risk_assessments (entry_id, version, author_id, author, by_manager, exposure, likelihood, impact, mitigations, treatment, justification, expires_on, status, vex_justification)
+VALUES ($1, (SELECT coalesce(max(version), 0) + 1 FROM risk_assessments WHERE entry_id = $1), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 `
 
 type AddAssessmentParams struct {
-	EntryID       uuid.UUID
-	AuthorID      uuid.UUID
-	Author        string
-	ByManager     bool
-	Exposure      string
-	Likelihood    int32
-	Impact        int32
-	Mitigations   string
-	Treatment     string
-	Justification string
-	ExpiresOn     time.Time
+	EntryID          uuid.UUID
+	AuthorID         uuid.UUID
+	Author           string
+	ByManager        bool
+	Exposure         string
+	Likelihood       int32
+	Impact           int32
+	Mitigations      string
+	Treatment        string
+	Justification    string
+	ExpiresOn        time.Time
+	Status           string
+	VexJustification string
 }
 
 func (q *Queries) AddAssessment(ctx context.Context, arg AddAssessmentParams) error {
@@ -44,6 +46,8 @@ func (q *Queries) AddAssessment(ctx context.Context, arg AddAssessmentParams) er
 		arg.Treatment,
 		arg.Justification,
 		arg.ExpiresOn,
+		arg.Status,
+		arg.VexJustification,
 	)
 	return err
 }
@@ -109,7 +113,7 @@ func (q *Queries) AddReminder(ctx context.Context, arg AddReminderParams) (int64
 }
 
 const assessments = `-- name: Assessments :many
-SELECT entry_id, version, author_id, author, by_manager, exposure, likelihood, impact, mitigations, treatment, justification, expires_on, created_at FROM risk_assessments WHERE entry_id = $1 ORDER BY version
+SELECT entry_id, version, author_id, author, by_manager, exposure, likelihood, impact, mitigations, treatment, justification, expires_on, created_at, status, vex_justification FROM risk_assessments WHERE entry_id = $1 ORDER BY version
 `
 
 func (q *Queries) Assessments(ctx context.Context, entryID uuid.UUID) ([]RiskAssessment, error) {
@@ -135,6 +139,8 @@ func (q *Queries) Assessments(ctx context.Context, entryID uuid.UUID) ([]RiskAss
 			&i.Justification,
 			&i.ExpiresOn,
 			&i.CreatedAt,
+			&i.Status,
+			&i.VexJustification,
 		); err != nil {
 			return nil, err
 		}
@@ -242,8 +248,8 @@ func (q *Queries) CloseExpiredPending(ctx context.Context, arg CloseExpiredPendi
 }
 
 const createRiskEntry = `-- name: CreateRiskEntry :one
-INSERT INTO risk_entries (project_id, registry_id, registry, repository, vuln, family, package, version, fixed, severity, kev, state, expires_on, renews, requested_by, requester)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending', $12, $13, $14, $15) RETURNING id, project_id, registry_id, registry, repository, vuln, family, package, version, fixed, severity, kev, state, expires_on, renews, requested_by, requester, created_at, decided_at
+INSERT INTO risk_entries (project_id, registry_id, registry, repository, vuln, family, package, version, fixed, severity, kev, state, expires_on, renews, requested_by, requester, components)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending', $12, $13, $14, $15, $16) RETURNING id, project_id, registry_id, registry, repository, vuln, family, package, version, fixed, severity, kev, state, expires_on, renews, requested_by, requester, created_at, decided_at, components
 `
 
 type CreateRiskEntryParams struct {
@@ -262,6 +268,7 @@ type CreateRiskEntryParams struct {
 	Renews      *uuid.UUID
 	RequestedBy uuid.UUID
 	Requester   string
+	Components  []string
 }
 
 func (q *Queries) CreateRiskEntry(ctx context.Context, arg CreateRiskEntryParams) (RiskEntry, error) {
@@ -281,6 +288,7 @@ func (q *Queries) CreateRiskEntry(ctx context.Context, arg CreateRiskEntryParams
 		arg.Renews,
 		arg.RequestedBy,
 		arg.Requester,
+		arg.Components,
 	)
 	var i RiskEntry
 	err := row.Scan(
@@ -303,6 +311,7 @@ func (q *Queries) CreateRiskEntry(ctx context.Context, arg CreateRiskEntryParams
 		&i.Requester,
 		&i.CreatedAt,
 		&i.DecidedAt,
+		&i.Components,
 	)
 	return i, err
 }
@@ -352,7 +361,7 @@ func (q *Queries) DeleteOldNotifications(ctx context.Context) (int64, error) {
 }
 
 const expiringRisks = `-- name: ExpiringRisks :many
-SELECT e.id, e.project_id, e.registry_id, e.registry, e.repository, e.vuln, e.family, e.package, e.version, e.fixed, e.severity, e.kev, e.state, e.expires_on, e.renews, e.requested_by, e.requester, e.created_at, e.decided_at FROM risk_entries e WHERE e.state = 'validated' AND e.expires_on >= $1::date
+SELECT e.id, e.project_id, e.registry_id, e.registry, e.repository, e.vuln, e.family, e.package, e.version, e.fixed, e.severity, e.kev, e.state, e.expires_on, e.renews, e.requested_by, e.requester, e.created_at, e.decided_at, e.components FROM risk_entries e WHERE e.state = 'validated' AND e.expires_on >= $1::date
   AND e.expires_on <= $1::date + $2::integer
   AND NOT EXISTS (SELECT FROM risk_reminders r WHERE r.entry_id = e.id AND r.days <= $2::integer)
   AND NOT EXISTS (SELECT FROM risk_entries n WHERE n.renews = e.id AND n.state IN ('pending', 'pending_second'))
@@ -392,6 +401,7 @@ func (q *Queries) ExpiringRisks(ctx context.Context, arg ExpiringRisksParams) ([
 			&i.Requester,
 			&i.CreatedAt,
 			&i.DecidedAt,
+			&i.Components,
 		); err != nil {
 			return nil, err
 		}
@@ -431,8 +441,19 @@ func (q *Queries) FinishNotification(ctx context.Context, arg FinishNotification
 	return err
 }
 
+const imageInventory = `-- name: ImageInventory :one
+SELECT inventory FROM images WHERE id = $1
+`
+
+func (q *Queries) ImageInventory(ctx context.Context, id uuid.UUID) ([]byte, error) {
+	row := q.db.QueryRow(ctx, imageInventory, id)
+	var inventory []byte
+	err := row.Scan(&inventory)
+	return inventory, err
+}
+
 const latestAssessment = `-- name: LatestAssessment :one
-SELECT entry_id, version, author_id, author, by_manager, exposure, likelihood, impact, mitigations, treatment, justification, expires_on, created_at FROM risk_assessments WHERE entry_id = $1 ORDER BY version DESC LIMIT 1
+SELECT entry_id, version, author_id, author, by_manager, exposure, likelihood, impact, mitigations, treatment, justification, expires_on, created_at, status, vex_justification FROM risk_assessments WHERE entry_id = $1 ORDER BY version DESC LIMIT 1
 `
 
 func (q *Queries) LatestAssessment(ctx context.Context, entryID uuid.UUID) (RiskAssessment, error) {
@@ -452,12 +473,14 @@ func (q *Queries) LatestAssessment(ctx context.Context, entryID uuid.UUID) (Risk
 		&i.Justification,
 		&i.ExpiresOn,
 		&i.CreatedAt,
+		&i.Status,
+		&i.VexJustification,
 	)
 	return i, err
 }
 
 const lockRiskEntry = `-- name: LockRiskEntry :one
-SELECT id, project_id, registry_id, registry, repository, vuln, family, package, version, fixed, severity, kev, state, expires_on, renews, requested_by, requester, created_at, decided_at FROM risk_entries WHERE id = $1 FOR UPDATE
+SELECT id, project_id, registry_id, registry, repository, vuln, family, package, version, fixed, severity, kev, state, expires_on, renews, requested_by, requester, created_at, decided_at, components FROM risk_entries WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockRiskEntry(ctx context.Context, id uuid.UUID) (RiskEntry, error) {
@@ -483,6 +506,7 @@ func (q *Queries) LockRiskEntry(ctx context.Context, id uuid.UUID) (RiskEntry, e
 		&i.Requester,
 		&i.CreatedAt,
 		&i.DecidedAt,
+		&i.Components,
 	)
 	return i, err
 }
@@ -553,7 +577,7 @@ func (q *Queries) PreviousItem(ctx context.Context, arg PreviousItemParams) (Pre
 }
 
 const projectRiskEntry = `-- name: ProjectRiskEntry :one
-SELECT id, project_id, registry_id, registry, repository, vuln, family, package, version, fixed, severity, kev, state, expires_on, renews, requested_by, requester, created_at, decided_at FROM risk_entries WHERE id = $1 AND project_id = $2
+SELECT id, project_id, registry_id, registry, repository, vuln, family, package, version, fixed, severity, kev, state, expires_on, renews, requested_by, requester, created_at, decided_at, components FROM risk_entries WHERE id = $1 AND project_id = $2
 `
 
 type ProjectRiskEntryParams struct {
@@ -584,6 +608,7 @@ func (q *Queries) ProjectRiskEntry(ctx context.Context, arg ProjectRiskEntryPara
 		&i.Requester,
 		&i.CreatedAt,
 		&i.DecidedAt,
+		&i.Components,
 	)
 	return i, err
 }
@@ -648,7 +673,7 @@ func (q *Queries) ProjectScans(ctx context.Context, arg ProjectScansParams) ([]P
 }
 
 const repositoryRisks = `-- name: RepositoryRisks :many
-SELECT e.id, e.project_id, e.registry_id, e.registry, e.repository, e.vuln, e.family, e.package, e.version, e.fixed, e.severity, e.kev, e.state, e.expires_on, e.renews, e.requested_by, e.requester, e.created_at, e.decided_at, array(SELECT d.actor_id FROM risk_decisions d WHERE d.entry_id = e.id AND d.action = 'validated')::uuid[] AS validator_ids
+SELECT e.id, e.project_id, e.registry_id, e.registry, e.repository, e.vuln, e.family, e.package, e.version, e.fixed, e.severity, e.kev, e.state, e.expires_on, e.renews, e.requested_by, e.requester, e.created_at, e.decided_at, e.components, array(SELECT d.actor_id FROM risk_decisions d WHERE d.entry_id = e.id AND d.action = 'validated')::uuid[] AS validator_ids
 FROM risk_entries e WHERE e.project_id = $1 AND e.registry_id = $2 AND e.repository = $3 AND e.state = 'validated'
 `
 
@@ -678,6 +703,7 @@ type RepositoryRisksRow struct {
 	Requester    string
 	CreatedAt    time.Time
 	DecidedAt    *time.Time
+	Components   []string
 	ValidatorIds []uuid.UUID
 }
 
@@ -711,6 +737,7 @@ func (q *Queries) RepositoryRisks(ctx context.Context, arg RepositoryRisksParams
 			&i.Requester,
 			&i.CreatedAt,
 			&i.DecidedAt,
+			&i.Components,
 			&i.ValidatorIds,
 		); err != nil {
 			return nil, err
@@ -724,7 +751,7 @@ func (q *Queries) RepositoryRisks(ctx context.Context, arg RepositoryRisksParams
 }
 
 const riskEntry = `-- name: RiskEntry :one
-SELECT id, project_id, registry_id, registry, repository, vuln, family, package, version, fixed, severity, kev, state, expires_on, renews, requested_by, requester, created_at, decided_at FROM risk_entries WHERE id = $1
+SELECT id, project_id, registry_id, registry, repository, vuln, family, package, version, fixed, severity, kev, state, expires_on, renews, requested_by, requester, created_at, decided_at, components FROM risk_entries WHERE id = $1
 `
 
 func (q *Queries) RiskEntry(ctx context.Context, id uuid.UUID) (RiskEntry, error) {
@@ -750,12 +777,13 @@ func (q *Queries) RiskEntry(ctx context.Context, id uuid.UUID) (RiskEntry, error
 		&i.Requester,
 		&i.CreatedAt,
 		&i.DecidedAt,
+		&i.Components,
 	)
 	return i, err
 }
 
 const riskRows = `-- name: RiskRows :many
-SELECT e.id, e.project_id, e.registry_id, e.registry, e.repository, e.vuln, e.family, e.package, e.version, e.fixed, e.severity, e.kev, e.state, e.expires_on, e.renews, e.requested_by, e.requester, e.created_at, e.decided_at, a.entry_id, a.version, a.author_id, a.author, a.by_manager, a.exposure, a.likelihood, a.impact, a.mitigations, a.treatment, a.justification, a.expires_on, a.created_at, p.slug,
+SELECT e.id, e.project_id, e.registry_id, e.registry, e.repository, e.vuln, e.family, e.package, e.version, e.fixed, e.severity, e.kev, e.state, e.expires_on, e.renews, e.requested_by, e.requester, e.created_at, e.decided_at, e.components, a.entry_id, a.version, a.author_id, a.author, a.by_manager, a.exposure, a.likelihood, a.impact, a.mitigations, a.treatment, a.justification, a.expires_on, a.created_at, a.status, a.vex_justification, p.slug,
     array(SELECT d.actor FROM risk_decisions d WHERE d.entry_id = e.id AND d.action = 'validated' ORDER BY d.id)::text[] AS validators,
     array(SELECT d.actor_id FROM risk_decisions d WHERE d.entry_id = e.id AND d.action = 'validated' ORDER BY d.id)::uuid[] AS validator_ids,
     coalesce((SELECT c.kev FROM cve_enrichment c WHERE c.cve = e.vuln), false)::boolean AS kev_now,
@@ -810,6 +838,7 @@ func (q *Queries) RiskRows(ctx context.Context, arg RiskRowsParams) ([]RiskRowsR
 			&i.RiskEntry.Requester,
 			&i.RiskEntry.CreatedAt,
 			&i.RiskEntry.DecidedAt,
+			&i.RiskEntry.Components,
 			&i.RiskAssessment.EntryID,
 			&i.RiskAssessment.Version,
 			&i.RiskAssessment.AuthorID,
@@ -823,6 +852,8 @@ func (q *Queries) RiskRows(ctx context.Context, arg RiskRowsParams) ([]RiskRowsR
 			&i.RiskAssessment.Justification,
 			&i.RiskAssessment.ExpiresOn,
 			&i.RiskAssessment.CreatedAt,
+			&i.RiskAssessment.Status,
+			&i.RiskAssessment.VexJustification,
 			&i.Slug,
 			&i.Validators,
 			&i.ValidatorIds,
@@ -919,6 +950,94 @@ func (q *Queries) SupersedeRisk(ctx context.Context, by uuid.UUID) ([]uuid.UUID,
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const vEXStatements = `-- name: VEXStatements :many
+SELECT e.id, e.registry_id, e.repository, e.vuln, e.family, e.package, e.version, e.fixed, e.state, e.expires_on, e.requester, e.components, e.created_at, e.decided_at,
+    coalesce(g.alias, e.registry)::text AS alias, coalesce(g.url, '')::text AS url,
+    a.justification, a.status, a.vex_justification, a.treatment, a.mitigations,
+    array(SELECT d.actor FROM risk_decisions d WHERE d.entry_id = e.id AND d.action = 'validated' ORDER BY d.id)::text[] AS approvers
+FROM risk_entries e
+LEFT JOIN registries g ON g.id = e.registry_id
+JOIN risk_assessments a ON a.entry_id = e.id AND a.version = (SELECT max(x.version) FROM risk_assessments x WHERE x.entry_id = e.id)
+WHERE e.project_id = $1 AND e.state IN ('pending', 'pending_second', 'validated') AND e.expires_on >= $2::date
+ORDER BY e.repository, e.vuln, e.package, e.version, e.id
+`
+
+type VEXStatementsParams struct {
+	ProjectID uuid.UUID
+	Today     time.Time
+}
+
+type VEXStatementsRow struct {
+	ID               uuid.UUID
+	RegistryID       uuid.UUID
+	Repository       string
+	Vuln             string
+	Family           string
+	Package          string
+	Version          string
+	Fixed            string
+	State            string
+	ExpiresOn        time.Time
+	Requester        string
+	Components       []string
+	CreatedAt        time.Time
+	DecidedAt        *time.Time
+	Alias            string
+	Url              string
+	Justification    string
+	Status           string
+	VexJustification string
+	Treatment        string
+	Mitigations      string
+	Approvers        []string
+}
+
+// What a project says today about its findings (US-04): every entry that is
+// validated, and every open request, that has not expired. The destination is
+// the registry's as it is now, as the pipeline computes it.
+func (q *Queries) VEXStatements(ctx context.Context, arg VEXStatementsParams) ([]VEXStatementsRow, error) {
+	rows, err := q.db.Query(ctx, vEXStatements, arg.ProjectID, arg.Today)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []VEXStatementsRow{}
+	for rows.Next() {
+		var i VEXStatementsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RegistryID,
+			&i.Repository,
+			&i.Vuln,
+			&i.Family,
+			&i.Package,
+			&i.Version,
+			&i.Fixed,
+			&i.State,
+			&i.ExpiresOn,
+			&i.Requester,
+			&i.Components,
+			&i.CreatedAt,
+			&i.DecidedAt,
+			&i.Alias,
+			&i.Url,
+			&i.Justification,
+			&i.Status,
+			&i.VexJustification,
+			&i.Treatment,
+			&i.Mitigations,
+			&i.Approvers,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

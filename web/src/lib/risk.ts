@@ -25,6 +25,14 @@ export const words: Record<string, string> = {
   new: 'New', worse: 'More severe now', needs_second: 'Needs a second validation', pushed: 'Pushed', not_pushed: 'Not pushed', blocked: 'Blocked',
   incomplete: 'Incomplete', untrusted: 'Untrusted', failed: 'Failed', passed: 'Passed', unsupported: 'Unsupported', queued: 'Queued', running: 'Running',
   resolved: 'Resolved', processing: 'Processing', done: 'Done', submitted: 'Submitted',
+  affected: 'Affected, risk accepted', not_affected: 'Not affected', fixed: 'Already fixed', under_investigation: 'Under investigation',
+  component_not_present: 'The vulnerable component is not in the image', vulnerable_code_not_present: 'The vulnerable code is not in the component',
+  vulnerable_code_not_in_execute_path: 'The vulnerable code is never run', vulnerable_code_cannot_be_controlled_by_adversary: 'An attacker cannot reach the vulnerable code',
+  inline_mitigations_already_exist: 'Built-in mitigations prevent exploitation',
 }
+
+/** What a requester may say about a finding, and why it is not exploitable, in VEX terms. */
+export const vexStatuses = ['affected', 'not_affected', 'fixed'] as const
+export const vexJustifications = ['component_not_present', 'vulnerable_code_not_present', 'vulnerable_code_not_in_execute_path', 'vulnerable_code_cannot_be_controlled_by_adversary', 'inline_mitigations_already_exist'] as const
 
 export function word(s: string): string { return words[s] ?? s }

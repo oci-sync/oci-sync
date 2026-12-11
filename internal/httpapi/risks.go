@@ -29,8 +29,10 @@ import (
 	"ocisync/internal/notify"
 	"ocisync/internal/pipeline"
 	"ocisync/internal/policy"
+	"ocisync/internal/registry"
 	"ocisync/internal/risk"
 	"ocisync/internal/scan"
+	"ocisync/internal/vex"
 )
 
 const maxBulk = 200
@@ -40,24 +42,70 @@ func invalidRisk(err error) error { return unprocessable("invalid_risk", err.Err
 func date(t time.Time) openapi_types.Date { return openapi_types.Date{Time: t} }
 
 func fromAssessment(a oas.Assessment) risk.Assessment {
-	return risk.Assessment{Exposure: string(a.Exposure), Likelihood: a.Likelihood, Impact: a.Impact, Mitigations: strings.TrimSpace(str(a.Mitigations)),
+	out := risk.Assessment{Status: vex.Affected, Exposure: string(a.Exposure), Likelihood: a.Likelihood, Impact: a.Impact, Mitigations: strings.TrimSpace(str(a.Mitigations)),
 		Treatment: string(a.Treatment), Justification: strings.TrimSpace(a.Justification), Expires: risk.Day(a.ExpiresOn.Time)}
+	if a.Status != nil {
+		out.Status = string(*a.Status)
+	}
+	if a.VexJustification != nil {
+		out.VEXJustification = string(*a.VexJustification)
+	}
+	return out
 }
 
 func rowAssessment(a gen.RiskAssessment) risk.Assessment {
-	return risk.Assessment{Exposure: a.Exposure, Likelihood: int(a.Likelihood), Impact: int(a.Impact), Mitigations: a.Mitigations,
-		Treatment: a.Treatment, Justification: a.Justification, Expires: a.ExpiresOn}
+	return risk.Assessment{Status: a.Status, VEXJustification: a.VexJustification, Exposure: a.Exposure, Likelihood: int(a.Likelihood), Impact: int(a.Impact),
+		Mitigations: a.Mitigations, Treatment: a.Treatment, Justification: a.Justification, Expires: a.ExpiresOn}
 }
 
 func toAssessment(a risk.Assessment) oas.Assessment {
-	return oas.Assessment{Exposure: oas.AssessmentExposure(a.Exposure), Likelihood: a.Likelihood, Impact: a.Impact, Mitigations: opt(a.Mitigations),
+	status := oas.AssessmentStatus(a.Status)
+	out := oas.Assessment{Status: &status, Exposure: oas.AssessmentExposure(a.Exposure), Likelihood: a.Likelihood, Impact: a.Impact, Mitigations: opt(a.Mitigations),
 		Treatment: oas.AssessmentTreatment(a.Treatment), Justification: a.Justification, ExpiresOn: date(a.Expires)}
+	if a.VEXJustification != "" {
+		j := oas.AssessmentVexJustification(a.VEXJustification)
+		out.VexJustification = &j
+	}
+	return out
 }
 
 func addAssessment(ctx context.Context, q *gen.Queries, entry uuid.UUID, a risk.Assessment, manager bool) error {
 	p := principal(ctx)
 	return q.AddAssessment(ctx, gen.AddAssessmentParams{EntryID: entry, AuthorID: p.UserID, Author: p.Username, ByManager: manager, Exposure: a.Exposure,
-		Likelihood: int32(a.Likelihood), Impact: int32(a.Impact), Mitigations: a.Mitigations, Treatment: a.Treatment, Justification: a.Justification, ExpiresOn: a.Expires})
+		Likelihood: int32(a.Likelihood), Impact: int32(a.Impact), Mitigations: a.Mitigations, Treatment: a.Treatment, Justification: a.Justification, ExpiresOn: a.Expires,
+		Status: a.Status, VexJustification: a.VEXJustification})
+}
+
+// components are the purls of what a finding is about, from the inventories
+// of the images that have it.
+func components(ctx context.Context, q *gen.Queries, f *risk.Seen) ([]string, error) {
+	var pkgs []scan.Package
+	done := map[uuid.UUID]bool{}
+	for _, pl := range f.Places {
+		if done[pl.Image] {
+			continue
+		}
+		done[pl.Image] = true
+		raw, err := q.ImageInventory(ctx, pl.Image)
+		if err != nil {
+			return nil, err
+		}
+		list, err := pipeline.Packages(raw)
+		if err != nil {
+			return nil, err
+		}
+		pkgs = append(pkgs, list...)
+	}
+	return vex.Components(f.Finding, pkgs), nil
+}
+
+// entryComponents are an entry's purls; those made before US-04 have none
+// stored, and are built from the finding.
+func entryComponents(e gen.RiskEntry) []string {
+	if len(e.Components) > 0 {
+		return e.Components
+	}
+	return []string{vex.Fallback(e.Family, e.Package, e.Version)}
 }
 
 func decide(ctx context.Context, q *gen.Queries, entry uuid.UUID, action, comment string) error {
@@ -67,7 +115,7 @@ func decide(ctx context.Context, q *gen.Queries, entry uuid.UUID, action, commen
 
 func auditEntry(e gen.RiskEntry, a risk.Assessment) audit.State {
 	return audit.State{"id": e.ID, "cve": e.Vuln, "image": e.Registry + "/" + e.Repository, "package": e.Package, "version": e.Version, "state": e.State,
-		"likelihood": a.Likelihood, "impact": a.Impact, "exposure": a.Exposure, "treatment": a.Treatment, "expiresOn": a.Expires.Format(time.DateOnly)}
+		"vexStatus": a.Status, "vexJustification": a.VEXJustification, "likelihood": a.Likelihood, "impact": a.Impact, "exposure": a.Exposure, "treatment": a.Treatment, "expiresOn": a.Expires.Format(time.DateOnly)}
 }
 
 func describeEntry(e gen.RiskEntry, a risk.Assessment, p policy.Policy) string {
@@ -82,7 +130,7 @@ func (s *server) toEntry(r gen.RiskRowsRow, p policy.Policy, today time.Time) oa
 	x := risk.FromRow(e, r.ValidatorIds)
 	status := x.Status(today)
 	out := oas.RiskEntry{Id: e.ID, ProjectId: e.ProjectID, ProjectSlug: r.Slug, RegistryId: e.RegistryID, Registry: e.Registry, Repository: e.Repository, Vuln: e.Vuln,
-		Family: e.Family, Package: e.Package, Version: e.Version, Fixed: opt(e.Fixed), Severity: oas.RiskEntrySeverity(scan.Severity(e.Severity).String()), Kev: e.Kev || r.KevNow,
+		Family: e.Family, Package: e.Package, Version: e.Version, Components: entryComponents(e), Fixed: opt(e.Fixed), Severity: oas.RiskEntrySeverity(scan.Severity(e.Severity).String()), Kev: e.Kev || r.KevNow,
 		Status: oas.RiskStatus(status), Assessment: toAssessment(a), Score: a.Score(), Level: oas.RiskLevel(p.Level(a.Score())), ByManager: r.RiskAssessment.ByManager,
 		Requester: e.Requester, CreatedAt: e.CreatedAt, Validators: r.Validators, LastComment: r.LastComment, Renews: e.Renews}
 	out.NeedsSecond = status == risk.PendingSecond || status == risk.Validated && len(x.Validators) < 2 && risk.NeedsSecond(p, r.KevNow, x.Severity)
@@ -267,9 +315,13 @@ func (s *server) submit(ctx context.Context, project uuid.UUID, k risk.Key, a ri
 		if err != nil {
 			return nil, err
 		}
+		comps, err := components(ctx, q, f)
+		if err != nil {
+			return nil, err
+		}
 		in := gen.CreateRiskEntryParams{ProjectID: project, RegistryID: k.Registry, Registry: f.Alias, Repository: k.Repository, Vuln: k.Vuln, Family: k.Family,
 			Package: k.Package, Version: k.Version, Fixed: f.Finding.Fixed, Severity: int32(f.Finding.Severity), Kev: f.Finding.KEV, ExpiresOn: a.Expires,
-			RequestedBy: principal(ctx).UserID, Requester: principal(ctx).Username}
+			RequestedBy: principal(ctx).UserID, Requester: principal(ctx).Username, Components: comps}
 		for _, row := range rows {
 			if risk.KeyOf(row.RiskEntry) == k && row.RiskEntry.State == risk.Validated {
 				in.Renews = &row.RiskEntry.ID
@@ -610,11 +662,19 @@ func (s *server) ExportRegisterCSV(ctx context.Context, r oas.ExportRegisterCSVR
 	}
 	var b bytes.Buffer
 	w := csv.NewWriter(&b)
-	_ = w.Write([]string{"cve", "registry", "repository", "ecosystem", "package", "version", "fixed", "severity", "kev", "status", "exposure", "likelihood", "impact", "score", "level",
-		"adjusted_by_manager", "treatment", "mitigations", "justification", "expires", "requester", "requested_at", "validators", "last_comment"})
+	_ = w.Write([]string{"cve", "registry", "repository", "ecosystem", "package", "version", "components", "fixed", "severity", "kev", "status", "vex_status", "vex_justification",
+		"exposure", "likelihood", "impact", "score", "level", "adjusted_by_manager", "treatment", "mitigations", "justification", "expires", "requester", "requested_at", "validators", "last_comment"})
 	for _, e := range list {
 		a := e.Assessment
-		rec := []string{e.Vuln, e.Registry, e.Repository, e.Family, e.Package, e.Version, str(e.Fixed), string(e.Severity), yes(e.Kev), string(e.Status), string(a.Exposure),
+		vs, vj := "", ""
+		if a.Status != nil {
+			vs = string(*a.Status)
+		}
+		if a.VexJustification != nil {
+			vj = string(*a.VexJustification)
+		}
+		rec := []string{e.Vuln, e.Registry, e.Repository, e.Family, e.Package, e.Version, strings.Join(e.Components, " "), str(e.Fixed), string(e.Severity), yes(e.Kev),
+			string(e.Status), vs, vj, string(a.Exposure),
 			strconv.Itoa(a.Likelihood), strconv.Itoa(a.Impact), strconv.Itoa(e.Score), string(e.Level), yes(e.ByManager), string(a.Treatment), str(a.Mitigations), a.Justification,
 			a.ExpiresOn.Format(time.DateOnly), e.Requester, e.CreatedAt.UTC().Format(time.RFC3339), strings.Join(e.Validators, ", "), e.LastComment}
 		for i := range rec {
@@ -696,4 +756,66 @@ func fit(f *fpdf.Fpdf, s string, width float64) string {
 		r = r[:len(r)-1]
 	}
 	return string(r) + "…"
+}
+
+// --- VEX (US-04)
+
+// vexDocument is sent as the format's encoder wrote it.
+type vexDocument struct {
+	body              []byte
+	contentType, name string
+}
+
+func (d vexDocument) VisitExportVEXResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", d.contentType)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+d.name+`"`)
+	w.Header().Set("Content-Length", strconv.Itoa(len(d.body)))
+	w.WriteHeader(http.StatusOK)
+	_, err := w.Write(d.body)
+	return err
+}
+
+// vexStatement is what an entry says. An open request says nothing yet: it is
+// under investigation.
+func (s *server) vexStatement(slug string, r gen.VEXStatementsRow) vex.Statement {
+	out := vex.Statement{Vuln: r.Vuln, Product: vex.Product(s.RegistryHost, registry.Destination(slug, r.Alias, r.Url, r.Repository)),
+		Components: entryComponents(gen.RiskEntry{Components: r.Components, Family: r.Family, Package: r.Package, Version: r.Version}),
+		Status:     r.Status, Justification: r.VexJustification, Detail: r.Justification, Treatment: r.Treatment, Mitigations: r.Mitigations, Fixed: r.Fixed,
+		Author: r.Requester, Approvers: r.Approvers, Created: r.CreatedAt, Expires: r.ExpiresOn}
+	if r.DecidedAt != nil {
+		out.Updated = *r.DecidedAt
+	}
+	if r.State != risk.Validated {
+		out.Status, out.Justification = vex.UnderInvestigation, ""
+	}
+	return out
+}
+
+func (s *server) ExportVEX(ctx context.Context, r oas.ExportVEXRequestObject) (oas.ExportVEXResponseObject, error) {
+	format := "openvex"
+	if r.Params.Format != nil {
+		format = *r.Params.Format
+	}
+	if format != "openvex" && format != "cyclonedx" {
+		return nil, unprocessable("invalid_format", "the format is openvex or cyclonedx")
+	}
+	pr, err := s.Store.ProjectByID(ctx, r.ProjectId)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	rows, err := s.Store.VEXStatements(ctx, gen.VEXStatementsParams{ProjectID: r.ProjectId, Today: risk.Day(now)})
+	if err != nil {
+		return nil, err
+	}
+	doc := vex.Document{Author: "OCI Sync, project " + pr.Slug, Issued: now}
+	for _, row := range rows {
+		doc.Statements = append(doc.Statements, s.vexStatement(pr.Slug, row))
+	}
+	if format == "cyclonedx" {
+		b, err := vex.CycloneDX(doc)
+		return vexDocument{b, "application/vnd.cyclonedx+json", pr.Slug + ".vex.cdx.json"}, err
+	}
+	b, err := vex.OpenVEXJSON(doc)
+	return vexDocument{b, "application/json", pr.Slug + ".openvex.json"}, err
 }

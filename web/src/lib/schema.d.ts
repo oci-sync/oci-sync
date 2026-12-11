@@ -744,6 +744,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{projectId}/vex": {
+        parameters: {
+            query?: {
+                format?: "openvex" | "cyclonedx";
+            };
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * What the project says about its findings, as VEX
+         * @description Every risk entry that is validated and not expired, with the status its requester gave, and every open request as under_investigation. Products are images of the internal registry as pkg:oci purls, by repository; components are the packages' purls. OpenVEX 0.2.0, or CycloneDX 1.6 VEX for Dependency-Track. Neither format has a field for approvers or the expiry date: both are in the statement's notes (OpenVEX) or detail and properties (CycloneDX).
+         */
+        get: operations["exportVEX"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/risks/decisions": {
         parameters: {
             query?: never;
@@ -2018,11 +2042,26 @@ export interface components {
             likelihood: number;
             impact: number;
             mitigations?: string;
-            /** @enum {string} */
+            /**
+             * @description For affected only; otherwise accept
+             * @enum {string}
+             */
             treatment: "accept" | "mitigate" | "until_fix";
+            /** @description Free text */
             justification: string;
             /** Format: date */
             expiresOn: string;
+            /**
+             * @description What VEX will say. affected: the image is exposed and the risk is accepted. not_affected: it cannot be exploited here, for the reason vexJustification gives. fixed: the installed version has the fix, although the scanner says otherwise. Each needs the same validation.
+             * @default affected
+             * @enum {string}
+             */
+            status: "affected" | "not_affected" | "fixed";
+            /**
+             * @description OpenVEX's justification, required for not_affected and only for it
+             * @enum {string}
+             */
+            vexJustification?: "component_not_present" | "vulnerable_code_not_present" | "vulnerable_code_not_in_execute_path" | "vulnerable_code_cannot_be_controlled_by_adversary" | "inline_mitigations_already_exist";
         };
         SubmitRiskRequest: {
             /** Format: uuid */
@@ -2052,6 +2091,8 @@ export interface components {
             family: string;
             package: string;
             version: string;
+            /** @description The packages as purls: for a distribution, the binary packages of the source package */
+            components: string[];
             fixed?: string;
             /** @enum {string} */
             severity: "high" | "critical";
@@ -3654,6 +3695,32 @@ export interface operations {
                 };
                 content: {
                     "application/pdf": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    exportVEX: {
+        parameters: {
+            query?: {
+                format?: "openvex" | "cyclonedx";
+            };
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description VEX document */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                    "application/vnd.cyclonedx+json": Record<string, never>;
                 };
             };
             default: components["responses"]["Error"];

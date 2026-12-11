@@ -30,6 +30,7 @@ import (
 	"ocisync/internal/signing"
 	"ocisync/internal/target"
 	"ocisync/internal/version"
+	"ocisync/internal/vex"
 )
 
 // Attestations configures the signed proof of each admission (US-03).
@@ -114,7 +115,7 @@ func (p *Pipeline) attested(ctx context.Context, repo *target.Repo, pl *plan, d 
 	if !a.Admitted || a.KeyID != pl.key.ID || !time.Now().Before(a.ValidUntil) || p.Attest.Notation != (a.Manifest != "") || p.Attest.Cosign != (a.Bundle != "") {
 		return false, nil
 	}
-	for _, m := range []string{a.Manifest, a.Signature, a.Bundle} {
+	for _, m := range []string{a.Manifest, a.Signature, a.Bundle, a.VexManifest, a.VexSignature, a.VexBundle} {
 		if m == "" {
 			continue
 		}
@@ -192,7 +193,7 @@ type issue struct {
 // records an attestation, and marks the one it replaces as superseded.
 func (p *Pipeline) issue(ctx context.Context, q *gen.Queries, repo *target.Repo, k *keyring, x issue) (bool, error) {
 	vulns, ids := decide(x.platforms, x.acc)
-	risks, err := riskDetails(ctx, q, ids)
+	risks, rows, err := riskDetails(ctx, q, ids)
 	if err != nil {
 		return false, err
 	}
@@ -228,23 +229,31 @@ func (p *Pipeline) issue(ctx context.Context, q *gen.Queries, repo *target.Repo,
 	if x.prev != nil {
 		pred.Supersedes = &attest.Supersedes{Digest: x.prev.StatementDigest, Reason: reason}
 	}
+	// The accepted risks, as OpenVEX for scanners: signed the same way, valid as
+	// long, and named in the admission attestation, which is attached after it.
+	var vexGot target.Attested
+	if len(rows) > 0 {
+		raw, err := vex.InToto(repo.Name, x.subject.Digest.Encoded(), p.vexDocument(x.dest, rows, now))
+		if err != nil {
+			return false, err
+		}
+		a, err := p.sign(ctx, k, raw, now, valid)
+		if err != nil {
+			return false, err
+		}
+		a.ArtifactType, a.PredicateType = attest.PayloadType, vex.PredicateType
+		if vexGot, err = repo.Attest(ctx, x.subject, a); err != nil {
+			return false, fmt.Errorf("attaching the VEX attestation: %w", err)
+		}
+		pred.VEX = &attest.Ref{MediaType: attest.PayloadType, Digest: digest.FromBytes(raw).String()}
+	}
 	raw, err := attest.Marshal(attest.Statement{Subject: []attest.Subject{{Name: repo.Name, Digest: map[string]string{"sha256": x.subject.Digest.Encoded()}}}, Predicate: pred})
 	if err != nil {
 		return false, err
 	}
-	a := target.Attestation{Statement: raw, Issued: now}
-	if p.Attest.Cosign {
-		sig, err := p.Signers.SignDSSE(ctx, k.signing, attest.PayloadType, raw)
-		if err != nil {
-			return false, fmt.Errorf("signing the attestation: %w", err)
-		}
-		if a.Bundle, err = attest.Bundle(raw, sig, k.hint); err != nil {
-			return false, err
-		}
-	}
-	if p.Attest.Notation {
-		// Notation counts from when it signs, in whole seconds.
-		a.Notation, a.Chain, a.Expiry = k.notation, k.chain, time.Until(valid).Truncate(time.Second)
+	a, err := p.sign(ctx, k, raw, now, valid)
+	if err != nil {
+		return false, err
 	}
 	got, err := repo.Attest(ctx, x.subject, a)
 	if err != nil {
@@ -266,8 +275,55 @@ func (p *Pipeline) issue(ctx context.Context, q *gen.Queries, repo *target.Repo,
 	}
 	_, err = q.AddAttestation(ctx, gen.AddAttestationParams{ProjectID: x.project, RegistryID: x.registry, Repository: x.repository, Destination: x.dest,
 		Subject: x.subject.Digest.String(), Statement: raw, StatementDigest: digest.FromBytes(raw).String(), Admitted: pred.Admitted, Risks: ids,
-		Findings: findings, KeyID: k.key.ID, Manifest: got.Statement, Signature: got.Signature, Bundle: got.Bundle, IssuedAt: now, ValidUntil: valid, Supersedes: supersedes})
+		Findings: findings, KeyID: k.key.ID, Manifest: got.Statement, Signature: got.Signature, Bundle: got.Bundle, IssuedAt: now, ValidUntil: valid, Supersedes: supersedes,
+		VexManifest: vexGot.Statement, VexSignature: vexGot.Signature, VexBundle: vexGot.Bundle})
 	return err == nil, err
+}
+
+// sign prepares an in-toto statement in the configured formats, to expire
+// when the attestation does.
+func (p *Pipeline) sign(ctx context.Context, k *keyring, raw []byte, now, valid time.Time) (target.Attestation, error) {
+	a := target.Attestation{Statement: raw, Issued: now}
+	if p.Attest.Cosign {
+		sig, err := p.Signers.SignDSSE(ctx, k.signing, attest.PayloadType, raw)
+		if err != nil {
+			return a, fmt.Errorf("signing the attestation: %w", err)
+		}
+		if a.Bundle, err = attest.Bundle(raw, sig, k.hint); err != nil {
+			return a, err
+		}
+	}
+	if p.Attest.Notation {
+		// Notation counts from when it signs, in whole seconds.
+		a.Notation, a.Chain, a.Expiry = k.notation, k.chain, time.Until(valid).Truncate(time.Second)
+	}
+	return a, nil
+}
+
+// vexDocument says, for the accepted risks an admission relies on, what VEX
+// says: the image, by repository, and the packages.
+func (p *Pipeline) vexDocument(dest string, rows []gen.AcceptedRiskDetailsRow, now time.Time) vex.Document {
+	slug, _, _ := strings.Cut(dest, "/")
+	d := vex.Document{Author: "OCI Sync, project " + slug, Issued: now}
+	for _, r := range rows {
+		s := vex.Statement{Vuln: r.Vuln, Product: vex.Product(p.Target.Host, dest), Components: components(r), Status: r.Status, Justification: r.VexJustification,
+			Detail: r.Justification, Treatment: r.Treatment, Mitigations: r.Mitigations, Fixed: r.Fixed, Author: r.Requester, Approvers: r.Approvers,
+			Created: r.CreatedAt, Expires: r.ExpiresOn}
+		if r.DecidedAt != nil {
+			s.Updated = *r.DecidedAt
+		}
+		d.Statements = append(d.Statements, s)
+	}
+	return d
+}
+
+// components are an entry's purls; one made before they were recorded gets
+// them from the finding.
+func components(r gen.AcceptedRiskDetailsRow) []string {
+	if len(r.Components) > 0 {
+		return r.Components
+	}
+	return []string{vex.Fallback(r.Family, r.Package, r.Version)}
 }
 
 // decide is the gate on vulnerabilities, on stored findings, and the
@@ -305,20 +361,21 @@ func decide(plats []stored, acc acceptance) (attest.Gate, []uuid.UUID) {
 	return g, ids
 }
 
-func riskDetails(ctx context.Context, q *gen.Queries, ids []uuid.UUID) ([]attest.Risk, error) {
+func riskDetails(ctx context.Context, q *gen.Queries, ids []uuid.UUID) ([]attest.Risk, []gen.AcceptedRiskDetailsRow, error) {
 	if len(ids) == 0 {
-		return []attest.Risk{}, nil
+		return []attest.Risk{}, nil, nil
 	}
 	rows, err := q.AcceptedRiskDetails(ctx, ids)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := []attest.Risk{}
 	for _, r := range rows {
 		out = append(out, attest.Risk{ID: r.ID, CVE: r.Vuln, Family: r.Family, Package: r.Package, Version: r.Version, Severity: scan.Severity(r.Severity).String(),
-			KEV: r.Kev, Justification: r.Justification, Requester: r.Requester, Approvers: r.Approvers, Expires: r.ExpiresOn.Format(time.DateOnly)})
+			KEV: r.Kev, Status: r.Status, VEXJustification: r.VexJustification, Components: components(r), Justification: r.Justification, Requester: r.Requester,
+			Approvers: r.Approvers, Expires: r.ExpiresOn.Format(time.DateOnly)})
 	}
-	return out, nil
+	return out, rows, nil
 }
 
 // policyOf names the policies a decision was made under. Its version changes

@@ -7,6 +7,7 @@ package risk
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,17 +15,22 @@ import (
 
 	"ocisync/internal/policy"
 	"ocisync/internal/scan"
+	"ocisync/internal/vex"
 )
 
-// Assessment is the requester's or a risk manager's view of one risk.
+// Assessment is the requester's or a risk manager's view of one risk. Status
+// and VEXJustification are what VEX says of it (US-04); Justification is the
+// free text.
 type Assessment struct {
-	Exposure      string
-	Likelihood    int
-	Impact        int
-	Mitigations   string
-	Treatment     string
-	Justification string
-	Expires       time.Time // the last day it is valid, in UTC
+	Status           string
+	VEXJustification string
+	Exposure         string
+	Likelihood       int
+	Impact           int
+	Mitigations      string
+	Treatment        string
+	Justification    string
+	Expires          time.Time // the last day it is valid, in UTC
 }
 
 const (
@@ -56,7 +62,28 @@ func text(what, s string) error {
 }
 
 // Check validates an assessment against a policy, from today's point of view.
+// Whatever it says, it needs the same assessment and the same validation, and
+// lasts no longer than its residual risk allows.
 func (a Assessment) Check(p policy.Policy, today time.Time) error {
+	switch a.Status {
+	case vex.Affected:
+		if a.VEXJustification != "" {
+			return errors.New("a justification code is only for \"not affected\"")
+		}
+	case vex.NotAffected:
+		if !slices.Contains(vex.Justifications, a.VEXJustification) {
+			return errors.New("\"Not affected\" needs a justification code: why the vulnerability cannot be exploited")
+		}
+	case vex.Fixed:
+		if a.VEXJustification != "" {
+			return errors.New("a justification code is only for \"not affected\"")
+		}
+	default:
+		return errors.New("choose a status: affected, not affected or fixed")
+	}
+	if a.Status != vex.Affected && a.Treatment != Accept {
+		return errors.New("only an affected image can be mitigated or wait for a fix: choose \"Accept\"")
+	}
 	switch a.Exposure {
 	case "internet", "internal", "isolated":
 	default:
@@ -202,7 +229,7 @@ func (e Entry) Reject(by uuid.UUID) error {
 
 // Suggest is the form's starting point for a new finding.
 func Suggest(f scan.Finding) Assessment {
-	a := Assessment{Exposure: "internal", Likelihood: 3, Impact: 3, Treatment: UntilFix}
+	a := Assessment{Status: vex.Affected, Exposure: "internal", Likelihood: 3, Impact: 3, Treatment: UntilFix}
 	if f.Severity == scan.Critical {
 		a.Impact = 4
 	}

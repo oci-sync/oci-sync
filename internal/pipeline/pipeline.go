@@ -568,6 +568,15 @@ func readInventory(row gen.Image) (inventory, error) {
 	return inv, json.Unmarshal(raw, &inv)
 }
 
+// Packages lists what a stored inventory holds; nothing when there is none.
+func Packages(stored []byte) ([]scan.Package, error) {
+	if stored == nil {
+		return nil, nil
+	}
+	inv, err := readInventory(gen.Image{Inventory: stored})
+	return inv.Packages, err
+}
+
 // image scans one platform. It pulls only when there is no complete inventory.
 func (s source) image(ctx context.Context, c child, item gen.SyncItem, snap *vulndb.Snapshot) (gate.Platform, *held, error) {
 	_, _, _, total, err := s.blobs(ctx, c)

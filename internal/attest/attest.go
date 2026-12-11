@@ -16,6 +16,7 @@ package attest
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"time"
@@ -76,6 +77,9 @@ type Predicate struct {
 	Gates    []Gate     `json:"gates"`
 	Evidence []Evidence `json:"evidence"`
 	Risks    []Risk     `json:"acceptedRisks"`
+	// VEX is the OpenVEX attestation of the accepted risks, attached with this
+	// one: the digest of its in-toto statement. Absent when none is relied on.
+	VEX *Ref `json:"vex,omitempty"`
 	// Timestamp is when this decision was made. Kyverno's cosign verifier uses
 	// it to pick the newest attestation.
 	Timestamp  time.Time   `json:"timestamp"`
@@ -150,16 +154,20 @@ type Ref struct {
 
 // Risk is an accepted risk the decision relies on.
 type Risk struct {
-	ID            uuid.UUID `json:"id"`
-	CVE           string    `json:"cve"`
-	Family        string    `json:"family"`
-	Package       string    `json:"package"`
-	Version       string    `json:"version"`
-	Severity      string    `json:"severity"`
-	KEV           bool      `json:"kev"`
-	Justification string    `json:"justification"`
-	Requester     string    `json:"requester"`
-	Approvers     []string  `json:"approvers"`
+	ID       uuid.UUID `json:"id"`
+	CVE      string    `json:"cve"`
+	Family   string    `json:"family"`
+	Package  string    `json:"package"`
+	Version  string    `json:"version"`
+	Severity string    `json:"severity"`
+	KEV      bool      `json:"kev"`
+	// Status is what VEX says of it: affected, not_affected or fixed.
+	Status           string   `json:"status"`
+	VEXJustification string   `json:"vexJustification,omitempty"`
+	Components       []string `json:"components"`
+	Justification    string   `json:"justification"`
+	Requester        string   `json:"requester"`
+	Approvers        []string `json:"approvers"`
 	// Expires is the last day the acceptance is valid, in UTC.
 	Expires string `json:"expires"`
 }
@@ -189,6 +197,16 @@ func Marshal(s Statement) ([]byte, error) {
 		return nil, errors.New("an attestation is admitted exactly when every gate passed")
 	case !p.ValidUntil.After(p.Timestamp):
 		return nil, errors.New("an attestation must be valid after it is issued")
+	}
+	for _, r := range p.Risks {
+		switch {
+		case r.Status != "affected" && r.Status != "not_affected" && r.Status != "fixed":
+			return nil, fmt.Errorf("%s: an accepted risk is affected, not_affected or fixed", r.CVE)
+		case (r.Status == "not_affected") != (r.VEXJustification != ""):
+			return nil, fmt.Errorf("%s: a justification code is for not_affected, and only for it", r.CVE)
+		case len(r.Components) == 0:
+			return nil, fmt.Errorf("%s: an accepted risk names its packages", r.CVE)
+		}
 	}
 	if s.Predicate.Evidence == nil {
 		s.Predicate.Evidence = []Evidence{}

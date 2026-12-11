@@ -314,7 +314,10 @@ const (
 // Attestation is a statement about an image, signed in one format or both.
 type Attestation struct {
 	Statement []byte
-	Issued    time.Time
+	// ArtifactType of the referrer that holds the statement, and the
+	// statement's predicate type. Empty: an admission attestation.
+	ArtifactType, PredicateType string
+	Issued                      time.Time
 	// Notation, if set, signs the referrer that holds the statement. The
 	// signature expires after Expiry.
 	Notation notation.Signer
@@ -328,14 +331,17 @@ type Attestation struct {
 // Attested is what Attest wrote: digests of the manifests.
 type Attested struct{ Statement, Signature, Bundle string }
 
-// Attest attaches an admission attestation to an image that is already in the
-// registry, and signs it. Each manifest is read back from the referrers list.
+// Attest attaches an attestation to an image that is already in the registry,
+// and signs it. Each manifest is read back from the referrers list.
 func (r *Repo) Attest(ctx context.Context, subject ocispec.Descriptor, a Attestation) (Attested, error) {
 	var out Attested
-	created := map[string]string{ocispec.AnnotationCreated: a.Issued.UTC().Format(time.RFC3339)}
+	if a.ArtifactType == "" {
+		a.ArtifactType, a.PredicateType = attest.ArtifactType, attest.PredicateType
+	}
+	created := map[string]string{ocispec.AnnotationCreated: a.Issued.UTC().Format(time.RFC3339), attest.PredicateTypeAnnotation: a.PredicateType}
 	if a.Notation != nil {
 		config := ocispec.Descriptor{MediaType: ocispec.MediaTypeEmptyJSON, Digest: digest.FromBytes(empty), Size: int64(len(empty))}
-		d, err := r.attach(ctx, subject, attest.ArtifactType, config, attest.PayloadType, a.Statement, created)
+		d, err := r.attach(ctx, subject, a.ArtifactType, config, attest.PayloadType, a.Statement, created)
 		if err != nil {
 			return out, err
 		}
@@ -345,7 +351,7 @@ func (r *Repo) Attest(ctx context.Context, subject ocispec.Descriptor, a Attesta
 		}
 	}
 	if a.Bundle != nil {
-		d, err := r.Attach(ctx, subject, attest.BundleType, a.Bundle, attest.BundleAnnotations(a.Issued))
+		d, err := r.Attach(ctx, subject, attest.BundleType, a.Bundle, attest.BundleAnnotations(a.Issued, a.PredicateType))
 		if err != nil {
 			return out, err
 		}

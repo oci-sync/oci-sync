@@ -20,6 +20,10 @@ import (
 	"testing"
 	"time"
 
+	ftypes "github.com/aquasecurity/trivy/pkg/fanal/types"
+	tpurl "github.com/aquasecurity/trivy/pkg/purl"
+	trivyoci "github.com/aquasecurity/trivy/pkg/vex/oci"
+	xhttp "github.com/aquasecurity/trivy/pkg/x/http"
 	"github.com/google/uuid"
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -31,6 +35,7 @@ import (
 	"ocisync/internal/attest"
 	"ocisync/internal/signing"
 	"ocisync/internal/signing/signtest"
+	"ocisync/internal/vex"
 )
 
 func statement(t *testing.T, name string, subject ocispec.Descriptor, issued time.Time) []byte {
@@ -214,5 +219,95 @@ func clis(t *testing.T, tlsCert []byte, notationBin, cosignBin, name string, img
 		if !strings.Contains(out, `"payloadType":"application/vnd.in-toto+json"`) {
 			t.Errorf("cosign printed no attestation:\n%s", out)
 		}
+	}
+}
+
+// Trivy's `--vex oci` finds the OpenVEX attestation among the image's
+// referrers, whichever formats sign it, and leaves the admission attestation
+// alone.
+func TestVEXForTrivy(t *testing.T) {
+	ctx := context.Background()
+	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	ca := signtest.NewCA(t, "ca")
+	chain, err := signing.ParseChain(ca.Year(k.Public(), "signer"), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	signers := &signing.Signers{Backends: map[string]signing.Backend{signing.Vault: key{k}}}
+	sk := signing.Key{Source: signing.Vault, Ref: "transit/k@1", Chain: chain}
+	ns, err := signers.Signer(sk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, hint, _ := signing.PublicKeyPEM(chain)
+	for name, formats := range map[string][2]bool{"notation": {true, false}, "cosign": {false, true}, "both": {true, true}, "none": {}} {
+		t.Run(name, func(t *testing.T) {
+			reg, f := start(t, true)
+			r, err := reg.Repo(ctx, "team/app")
+			if err != nil {
+				t.Fatal(err)
+			}
+			img := image(t, r, ocispec.MediaTypeImageManifest)
+			issued := time.Now().UTC().Truncate(time.Second)
+			sign := func(raw []byte) Attestation {
+				a := Attestation{Statement: raw, Issued: issued}
+				if formats[0] {
+					a.Notation, a.Chain, a.Expiry = ns, chain, time.Hour
+				}
+				if formats[1] {
+					sig, err := signers.SignDSSE(ctx, sk, attest.PayloadType, raw)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if a.Bundle, err = attest.Bundle(raw, sig, hint); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return a
+			}
+			if formats != ([2]bool{}) {
+				doc := vex.Document{Author: "OCI Sync, project team", Issued: issued, Statements: []vex.Statement{{Vuln: "CVE-2026-1001",
+					Product: vex.Product(reg.Host, "team/app"), Components: []string{"pkg:apk/alpine/libssl3@3.1.0-r0"}, Status: vex.NotAffected,
+					Justification: "vulnerable_code_not_in_execute_path", Detail: "No TLS listener.", Author: "olivia", Approvers: []string{"rene"},
+					Created: issued, Expires: issued.AddDate(0, 1, 0)}}}
+				raw, err := vex.InToto(r.Name, img.Digest.Encoded(), doc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				a := sign(raw)
+				a.ArtifactType, a.PredicateType = attest.PayloadType, vex.PredicateType
+				if _, err := r.Attest(ctx, img, a); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := r.Attest(ctx, img, sign(statement(t, r.Name, img, issued))); err != nil && formats != ([2]bool{}) {
+				t.Fatal(err)
+			}
+			// As trivy --cacert does: the transport comes with the context.
+			pool := x509.NewCertPool()
+			pool.AddCert(f.Certificate())
+			tctx := xhttp.WithTransport(ctx, xhttp.NewTransport(xhttp.Options{CACerts: pool}))
+			p, err := tpurl.FromString("pkg:oci/app@" + img.Digest.String() + "?repository_url=" + reg.Host + "/team/app")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := trivyoci.Discover(tctx, p, ftypes.RegistryOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if formats == ([2]bool{}) {
+				if got != nil {
+					t.Errorf("a VEX document where none was attached: %+v", got)
+				}
+				return
+			}
+			if got == nil || len(got.Statements) != 1 || got.Statements[0].Vulnerability.Name != "CVE-2026-1001" || got.Statements[0].Status != "not_affected" {
+				t.Fatalf("%+v", got)
+			}
+			product := "pkg:oci/app@" + img.Digest.String() + "?arch=amd64&repository_url=" + reg.Host + "%2Fteam%2Fapp"
+			if len(got.Matches("CVE-2026-1001", product, []string{"pkg:apk/alpine/libssl3@3.1.0-r0?arch=x86_64&distro=3.18.4"})) != 1 {
+				t.Error("Trivy would not apply it to the image")
+			}
+		})
 	}
 }

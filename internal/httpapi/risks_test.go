@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	cdx "github.com/CycloneDX/cyclonedx-go"
 	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
@@ -706,7 +708,7 @@ func TestRegister(t *testing.T) {
 	id := b.submit("CVE-2026-0001", func(a *oas.Assessment) { a.Justification = "=HYPERLINK(\"http://evil\") Überprüft 日本 \x07" })
 	b.must(204, b.rita, "POST", b.risks()+"/"+id+"/decision", oas.DecideRequest{Action: "validate", Comment: "@SUM(1)"})
 	w := b.must(200, b.audrey, "GET", "/projects/"+b.project+"/risk-register.csv", nil).Body.String()
-	if !strings.Contains(w, "'=HYPERLINK") || !strings.Contains(w, "'@SUM") || !strings.Contains(w, "CVE-2026-0001,hub,team/app,npm,lodash,4.17.0,4.17.21,high,no,validated") || !strings.Contains(w, "rita") {
+	if !strings.Contains(w, "'=HYPERLINK") || !strings.Contains(w, "'@SUM") || !strings.Contains(w, "CVE-2026-0001,hub,team/app,npm,lodash,4.17.0,pkg:npm/lodash@4.17.0,4.17.21,high,no,validated,affected,,") || !strings.Contains(w, "rita") {
 		t.Errorf("%s", w)
 	}
 	p := b.must(200, b.rob, "GET", "/projects/"+b.project+"/risk-register.pdf", nil)
@@ -1269,4 +1271,129 @@ func TestAdminsOwnEveryProject(t *testing.T) {
 	b.must(204, b.bg, "DELETE", "/platform/roles/platform_admin/adam", nil)
 	b.must(204, b.bg, "DELETE", "/platform/risk-managers/"+b.project+"/adam", nil)
 	b.must(403, adam, "GET", "/projects/"+b.project, nil)
+}
+
+// The requester says what VEX will say; each needs the same validation. The
+// export holds what is in force, and the open requests as under investigation.
+func TestVEX(t *testing.T) {
+	b := newBench(t)
+	var fs []scan.Finding
+	for i := 1; i <= 6; i++ {
+		fs = append(fs, finding(fmt.Sprintf("CVE-2026-000%d", i), scan.High))
+	}
+	b.scanned("team/app", "1.0", fs...)
+	notAffected := func(a *oas.Assessment) {
+		a.Status, a.VexJustification = ptr(oas.NotAffected), ptr(oas.VulnerableCodeNotInExecutePath)
+	}
+	for name, mod := range map[string]func(*oas.Assessment){
+		"not affected, no reason": func(a *oas.Assessment) { a.Status = ptr(oas.NotAffected) },
+		"fixed, with a reason":    func(a *oas.Assessment) { a.Status, a.VexJustification = ptr(oas.Fixed), ptr(oas.ComponentNotPresent) },
+		"affected, with a reason": func(a *oas.Assessment) { a.VexJustification = ptr(oas.ComponentNotPresent) },
+		"not affected and mitigated": func(a *oas.Assessment) {
+			notAffected(a)
+			a.Treatment = "mitigate"
+			a.Mitigations = ptr("a WAF rule blocks it")
+		},
+		"fixed until a fix": func(a *oas.Assessment) { a.Status, a.Treatment = ptr(oas.Fixed), "until_fix" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			b.refused(422, "invalid_risk", b.dave, "POST", b.risks(), b.request("CVE-2026-0001", assess(mod)))
+		})
+	}
+	b.must(400, b.dave, "POST", b.risks(), map[string]any{"registryId": b.reg, "repository": "team/app", "vuln": "CVE-2026-0001", "family": "npm", "package": "lodash", "version": "4.17.0",
+		"assessment": map[string]any{"exposure": "internal", "likelihood": 2, "impact": 3, "treatment": "accept", "justification": "the vulnerable code is not used", "expiresOn": in(60), "status": "under_investigation"}})
+
+	na := b.submit("CVE-2026-0001", notAffected)
+	fixed := b.submit("CVE-2026-0002", func(a *oas.Assessment) { a.Status = ptr(oas.Fixed) })
+	b.submit("CVE-2026-0003")
+	rejected := b.submit("CVE-2026-0004", notAffected)
+	expired := b.submit("CVE-2026-0005")
+	accepted := b.submit("CVE-2026-0006", func(a *oas.Assessment) {
+		a.Treatment, a.Mitigations = "mitigate", ptr("only reachable from the admin network")
+	})
+	for _, id := range []string{na, expired, accepted} {
+		b.must(204, b.rita, "POST", b.risks()+"/"+id+"/decision", ok)
+	}
+	b.must(204, b.rita, "POST", b.risks()+"/"+fixed+"/decision", oas.DecideRequest{Action: "validate", Comment: "less likely", Likelihood: ptr(1)})
+	b.must(204, b.rita, "POST", b.risks()+"/"+rejected+"/decision", no)
+	b.mustOwnerExec("UPDATE risk_entries SET expires_on = current_date - 1 WHERE id = '" + expired + "'")
+
+	d := b.entry(na)
+	if a := d.Entry.Assessment; a.Status == nil || *a.Status != "not_affected" || a.VexJustification == nil || *a.VexJustification != "vulnerable_code_not_in_execute_path" ||
+		!slices.Equal(d.Entry.Components, []string{"pkg:npm/lodash@4.17.0"}) {
+		t.Errorf("%+v", d.Entry)
+	}
+	// A manager's adjustment keeps what the requester said.
+	if d := b.entry(fixed); len(d.Assessments) != 2 || d.Entry.Assessment.Status == nil || *d.Entry.Assessment.Status != "fixed" || d.Entry.Assessment.VexJustification != nil {
+		t.Errorf("%+v", d)
+	}
+
+	path := "/projects/" + b.project + "/vex"
+	w := b.must(200, b.rob, "GET", path, nil)
+	if w.Header().Get("Content-Type") != "application/json" || !strings.Contains(w.Header().Get("Content-Disposition"), `filename="mine.openvex.json"`) {
+		t.Errorf("%v", w.Header())
+	}
+	var doc struct {
+		Context    string `json:"@context"`
+		Author     string `json:"author"`
+		Statements []struct {
+			Vulnerability struct {
+				Name string `json:"name"`
+			} `json:"vulnerability"`
+			Products []struct {
+				ID            string `json:"@id"`
+				Subcomponents []struct {
+					ID string `json:"@id"`
+				} `json:"subcomponents"`
+			} `json:"products"`
+			Status          string `json:"status"`
+			Justification   string `json:"justification"`
+			ActionStatement string `json:"action_statement"`
+			StatusNotes     string `json:"status_notes"`
+		} `json:"statements"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, st := range doc.Statements {
+		got[st.Vulnerability.Name] = st.Status + " " + st.Justification
+		if len(st.Products) != 1 || !strings.HasPrefix(st.Products[0].ID, "pkg:oci/app?repository_url=") || len(st.Products[0].Subcomponents) != 1 ||
+			st.Products[0].Subcomponents[0].ID != "pkg:npm/lodash@4.17.0" || !strings.Contains(st.StatusNotes, "Requested by dave") {
+			t.Errorf("%+v", st)
+		}
+		if st.Status == "affected" && st.ActionStatement == "" {
+			t.Errorf("an affected statement says nothing of what is done: %+v", st)
+		}
+	}
+	want := map[string]string{"CVE-2026-0001": "not_affected vulnerable_code_not_in_execute_path", "CVE-2026-0002": "fixed ", "CVE-2026-0003": "under_investigation ", "CVE-2026-0006": "affected "}
+	if !maps.Equal(got, want) || doc.Context != "https://openvex.dev/ns/v0.2.0" || doc.Author != "OCI Sync, project mine" {
+		t.Errorf("%v %s %s", got, doc.Context, doc.Author)
+	}
+
+	w = b.must(200, b.audrey, "GET", path+"?format=cyclonedx", nil)
+	if w.Header().Get("Content-Type") != "application/vnd.cyclonedx+json" || !strings.Contains(w.Header().Get("Content-Disposition"), `filename="mine.vex.cdx.json"`) {
+		t.Errorf("%v", w.Header())
+	}
+	var bom cdx.BOM
+	if err := cdx.NewBOMDecoder(w.Body, cdx.BOMFileFormatJSON).Decode(&bom); err != nil {
+		t.Fatal(err)
+	}
+	states := map[string]string{}
+	for _, v := range *bom.Vulnerabilities {
+		states[v.ID] = string(v.Analysis.State)
+	}
+	if !maps.Equal(states, map[string]string{"CVE-2026-0001": "not_affected", "CVE-2026-0002": "resolved", "CVE-2026-0003": "in_triage", "CVE-2026-0006": "exploitable"}) {
+		t.Errorf("%v", states)
+	}
+
+	b.must(400, b.rob, "GET", path+"?format=spdx", nil)
+	for who, want := range map[string]int{b.bg: 200, b.dave: 200, b.login("oscar"): 403} {
+		b.must(want, who, "GET", path, nil)
+	}
+	// Nothing to say is still a document.
+	empty := decode[map[string]any](t, b.must(200, b.login("oscar"), "GET", "/projects/"+b.other+"/vex", nil))
+	if st, _ := empty["statements"].([]any); len(st) != 0 {
+		t.Errorf("%v", empty)
+	}
 }

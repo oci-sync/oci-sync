@@ -60,7 +60,7 @@ var expected = map[string][]string{
 	"listRules": view, "getRule": view, "listRuleVersions": view, "listRuleRuns": view, "getRuleRun": view,
 	"previewRule": contribute, "proposeSchedule": contribute, "describeSchedule": contribute,
 	"createRule": contribute, "updateRule": contribute, "deleteRule": contribute, "restoreRule": contribute, "runRule": contribute,
-	"getRiskInbox": view, "listRisks": view, "getRisk": view, "exportRegisterCSV": view, "exportRegisterPDF": view,
+	"getRiskInbox": view, "listRisks": view, "getRisk": view, "exportRegisterCSV": view, "exportRegisterPDF": view, "exportVEX": view,
 	"submitRisk": contribute, "renewRisk": contribute, "withdrawRisk": contribute, "decideRisk": {"riskmgr"},
 	"listMyDecisions":  {"admin", "auditor", "riskmgr", "owner", "developer", "readonly", "nobody", "ownerToken"},
 	"bulkValidate":     {"admin", "auditor", "riskmgr", "owner", "developer", "readonly", "nobody", "ownerToken"},

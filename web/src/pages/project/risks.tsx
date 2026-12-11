@@ -30,7 +30,8 @@ export function Risks() {
   return (
     <Page title="Risk whitelist" hint="An image is pushed only if every Critical and High finding has a validated, unexpired entry here."
       action={<Menu><MenuTrigger asChild><Button variant="outline"><Download aria-hidden />Export register</Button></MenuTrigger><MenuContent label="Export register">
-        {(['csv', 'pdf'] as const).map((f) => <MenuItem key={f} asChild><a href={`/api/v1/projects/${pid}/risk-register.${f}`} download={`risk-register-${project?.slug}.${f}`}>{f.toUpperCase()}</a></MenuItem>)}</MenuContent></Menu>}>
+        {(['csv', 'pdf'] as const).map((f) => <MenuItem key={f} asChild><a href={`/api/v1/projects/${pid}/risk-register.${f}`} download={`risk-register-${project?.slug}.${f}`}>{f.toUpperCase()}</a></MenuItem>)}
+        {([['openvex', 'OpenVEX', 'openvex.json'], ['cyclonedx', 'CycloneDX VEX', 'vex.cdx.json']] as const).map(([f, label, ext]) => <MenuItem key={f} asChild><a href={`/api/v1/projects/${pid}/vex?format=${f}`} download={`${project?.slug}.${ext}`}>{label}</a></MenuItem>)}</MenuContent></Menu>}>
       <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">{([['Pending validation', c?.pending], ['Validated', c?.validated], ['Expiring within 30 days', c?.expiring], ['Expired or rejected', c?.expiredOrRejected]] as const).map(([k, v]) =>
         <div key={k} className="flex flex-col-reverse rounded-xl border bg-card px-4 py-3 shadow-card"><dt className="text-sm text-muted">{k}</dt><dd className="text-2xl font-semibold">{v ?? '–'}</dd></div>)}</dl>
       <Tabs value={tab} onValueChange={(t) => set({ tab: t })}>
@@ -117,7 +118,7 @@ function Whitelist({ entries, start }: { entries: S['RiskEntry'][]; start: strin
         const decide = riskManager && e.requester !== me.username
         return <tr key={e.id}>
           {riskManager && <Td><Pick s={sel} x={e} label={`${e.vuln} in ${e.package}, ${e.registry}/${e.repository}`} /></Td>}
-          <Td><span className="flex flex-wrap items-center gap-1.5"><Link className="font-medium text-primary underline" to={`/p/${pid}/risks/${e.id}`}>{e.vuln}</Link><Severity s={e.severity} />{e.kev && <Kev />}</span><span className="mt-1 line-clamp-2 max-w-sm text-muted">{e.assessment.justification}</span></Td>
+          <Td><span className="flex flex-wrap items-center gap-1.5"><Link className="font-medium text-primary underline" to={`/p/${pid}/risks/${e.id}`}>{e.vuln}</Link><Severity s={e.severity} />{e.kev && <Kev />}{e.assessment.status && e.assessment.status !== 'affected' && <Badge tone="info">{word(e.assessment.status)}</Badge>}</span><span className="mt-1 line-clamp-2 max-w-sm text-muted">{e.assessment.justification}</span></Td>
           <Td className="min-w-44 wrap-anywhere">{e.registry}/{e.repository}<span className="block text-xs text-muted">{e.package} {e.version}</span></Td>
           <Td><Severity s={e.level} /><span className="mt-1 block text-xs whitespace-nowrap text-muted">{e.assessment.likelihood} × {e.assessment.impact} = {e.score}, {word(e.assessment.exposure)}{e.byManager && ', adjusted'}</span></Td>
           <Td>{e.requester}</Td>
@@ -155,6 +156,7 @@ export function RiskPage() {
         <div className="grid gap-5 xl:grid-cols-3">
           <Card className="xl:col-span-2"><CardHead title="Entry" action={<Status s={e.status} label={word(e.status)} />} /><div className="space-y-6 p-5">
             <Facts items={[['Severity', <span key="s" className="flex gap-1"><Severity s={e.severity} />{e.kev && <Kev />}</span>], ['Residual risk', <span key="r"><Severity s={e.level} /> {e.assessment.likelihood} × {e.assessment.impact} = {e.score}</span>], ['Exposure', word(e.assessment.exposure)], ['Treatment', word(e.assessment.treatment)],
+              ['VEX status', word(e.assessment.status ?? 'affected') + (e.assessment.vexJustification ? `: ${word(e.assessment.vexJustification).toLowerCase()}` : '')], ['Packages', <span key="c" className="break-all font-mono text-xs">{e.components.join(', ')}</span>],
               ['Requested by', e.requester], ['Expires on', e.assessment.expiresOn], ['Fixed in', e.fixed || 'No fix available'], ['Validated by', e.validators.join(', ') || 'nobody yet'], ['Mitigations', e.assessment.mitigations || 'None given'], ['Justification', e.assessment.justification]]} />
             {e.renews && <p className="text-sm">Renews <Link className="text-primary underline" to={`/p/${pid}/risks/${e.renews}`}>an earlier entry</Link>.</p>}</div></Card>
           <Card><CardHead title="Matrix" /><div className="p-5">{pipe.data && <Matrix l={e.assessment.likelihood} i={e.assessment.impact} policy={pipe.data.policy} />}</div></Card>

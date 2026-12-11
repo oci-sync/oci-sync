@@ -33,6 +33,10 @@ import (
 	"testing"
 	"time"
 
+	ftypes "github.com/aquasecurity/trivy/pkg/fanal/types"
+	tpurl "github.com/aquasecurity/trivy/pkg/purl"
+	trivyoci "github.com/aquasecurity/trivy/pkg/vex/oci"
+	xhttp "github.com/aquasecurity/trivy/pkg/x/http"
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -54,6 +58,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote/auth"
 
 	"ocisync/internal/attest"
+	"ocisync/internal/vex"
 
 	"ocisync/internal/scan/scantest"
 )
@@ -299,9 +304,56 @@ func (w *world) attestation(repo, digest string) (attest.Statement, string, int)
 	return newest, manifest, len(list)
 }
 
+// vexReferrer finds the OpenVEX attestation of an image as Trivy's --vex oci
+// does, and returns the referrer's manifest and the digest of the statement.
+func (w *world) vexReferrer(repo, dg string) (string, string) {
+	w.t.Helper()
+	ctx, rep := context.Background(), w.repo(repo)
+	img, err := rep.Resolve(ctx, dg)
+	must(w.t, err)
+	var list []ocispec.Descriptor
+	must(w.t, rep.Referrers(ctx, img, attest.PayloadType, func(l []ocispec.Descriptor) error { list = append(list, l...); return nil }))
+	if len(list) == 0 {
+		w.t.Fatalf("%s@%s has no VEX attestation", repo, dg)
+	}
+	d := list[len(list)-1]
+	if d.Annotations[attest.PredicateTypeAnnotation] != vex.PredicateType {
+		w.t.Errorf("annotations %v", d.Annotations)
+	}
+	raw, err := content.FetchAll(ctx, rep, d)
+	must(w.t, err)
+	var m ocispec.Manifest
+	must(w.t, json.Unmarshal(raw, &m))
+	return d.Digest.String(), m.Layers[0].Digest.String()
+}
+
+// trivyVEX is what Trivy's --vex oci reads for an image.
+func (w *world) trivyVEX(repo, dg string) []string {
+	w.t.Helper()
+	ca, err := os.ReadFile(filepath.Join(w.f.dir, "ca.pem"))
+	must(w.t, err)
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(ca)
+	ctx := xhttp.WithTransport(context.Background(), xhttp.NewTransport(xhttp.Options{CACerts: pool}))
+	host := w.internal().outside
+	name := repo[strings.LastIndex(repo, "/")+1:]
+	p, err := tpurl.FromString("pkg:oci/" + name + "@" + dg + "?repository_url=" + host + "/" + repo)
+	must(w.t, err)
+	doc, err := trivyoci.Discover(ctx, p, ftypes.RegistryOptions{Credentials: []ftypes.Credential{{Username: "oci-sync", Password: registryPassword}}})
+	must(w.t, err)
+	if doc == nil {
+		w.t.Fatalf("Trivy finds no VEX for %s@%s", repo, dg)
+	}
+	var out []string
+	for _, st := range doc.Statements {
+		out = append(out, string(st.Vulnerability.Name)+" "+string(st.Status))
+	}
+	return out
+}
+
 // clis verifies an attestation with the commands the README documents, when
 // OCISYNC_TEST_NOTATION and OCISYNC_TEST_COSIGN name them.
-func (w *world) clis(repo, digest, manifest, cn, chain string) {
+func (w *world) clis(repo, digest, manifest, cn, chain, predicateType string) {
 	w.t.Helper()
 	notationBin, cosignBin := os.Getenv("OCISYNC_TEST_NOTATION"), os.Getenv("OCISYNC_TEST_COSIGN")
 	if notationBin == "" && cosignBin == "" {
@@ -340,7 +392,7 @@ func (w *world) clis(repo, digest, manifest, cn, chain string) {
 		der, err := x509.MarshalPKIXPublicKey(leaf.PublicKey)
 		must(w.t, err)
 		key := write("cosign.pub", pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
-		out := run(cosignBin, "verify-attestation", "--key", key, "--type", attest.PredicateType, "--insecure-ignore-tlog=true", host+"/"+repo+"@"+digest)
+		out := run(cosignBin, "verify-attestation", "--key", key, "--type", predicateType, "--insecure-ignore-tlog=true", host+"/"+repo+"@"+digest)
 		if !strings.Contains(out, `"payloadType":"application/vnd.in-toto+json"`) {
 			w.t.Errorf("cosign printed no attestation:\n%s", out)
 		}
@@ -537,7 +589,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Errorf("%d attestations, the newest: %+v", n, st)
 	}
 	must(t, w.signed("team/up/library/clean", m, "one"))
-	w.clis("team/up/library/clean", clean, m, "one", chains["one"])
+	w.clis("team/up/library/clean", clean, m, "one", chains["one"], attest.PredicateType)
 
 	// --- an image that is blocked stays outside
 	badRule := olivia.rule(project.ID, reg.ID, "library/bad", "^1")
@@ -583,11 +635,41 @@ func TestEndToEnd(t *testing.T) {
 	st, m, _ = w.attestation("team/up/library/bad", bad)
 	if p := st.Predicate; !p.Admitted || len(p.Risks) != 1 || p.Risks[0].ID.String() != risk.RiskID || p.Risks[0].CVE != "CVE-2026-1001" || p.Risks[0].Requester != "olivia" ||
 		len(p.Risks[0].Approvers) != 1 || p.Risks[0].Approvers[0] != "rene" || p.Risks[0].Justification != "The service has no TLS listener." ||
-		p.ValidUntil.After(time.Now().AddDate(0, 0, 22)) {
+		p.ValidUntil.After(time.Now().AddDate(0, 0, 22)) || p.Risks[0].Status != "affected" || len(p.Risks[0].Components) == 0 {
 		t.Errorf("%+v", p)
 	}
 	must(t, w.signed("team/up/library/bad", m, "one"))
-	w.clis("team/up/library/bad", bad, m, "one", chains["one"])
+	// So does an OpenVEX attestation, signed the same way, for scanners.
+	vm, vd := w.vexReferrer("team/up/library/bad", bad)
+	if st.Predicate.VEX == nil || st.Predicate.VEX.Digest != vd || st.Predicate.VEX.MediaType != attest.PayloadType {
+		t.Errorf("the attestation names %+v, the VEX is %s", st.Predicate.VEX, vd)
+	}
+	must(t, w.signed("team/up/library/bad", vm, "one"))
+	w.clis("team/up/library/bad", bad, vm, "one", chains["one"], vex.PredicateType)
+	if got := w.trivyVEX("team/up/library/bad", bad); len(got) != 1 || got[0] != "CVE-2026-1001 affected" {
+		t.Errorf("Trivy reads %v", got)
+	}
+	// And the project's VEX says the same, in either format.
+	var openvex struct {
+		Statements []struct {
+			Vulnerability struct{ Name string }
+			Status        string
+			Products      []struct {
+				ID string `json:"@id"`
+			}
+		}
+	}
+	olivia.want("GET", P+"/vex", nil, &openvex)
+	if s := openvex.Statements; len(s) != 1 || s[0].Vulnerability.Name != "CVE-2026-1001" || s[0].Status != "affected" || len(s[0].Products) != 1 ||
+		!strings.HasSuffix(s[0].Products[0].ID, "/team/up/library/bad") {
+		t.Errorf("%+v", openvex)
+	}
+	var bom struct{ BOMFormat, SpecVersion string }
+	olivia.want("GET", P+"/vex?format=cyclonedx", nil, &bom)
+	if bom.BOMFormat != "CycloneDX" || bom.SpecVersion != "1.6" {
+		t.Errorf("%+v", bom)
+	}
+	w.clis("team/up/library/bad", bad, m, "one", chains["one"], attest.PredicateType)
 	eventually(t, "run of the decision", func() (bool, string) {
 		var runs []struct{ Trigger, Status string }
 		olivia.want("GET", P+"/rules/"+badRule+"/runs", nil, &runs)
@@ -623,7 +705,7 @@ func TestEndToEnd(t *testing.T) {
 				fmt.Sprintf("%d attestations, the newest: %+v", n, st.Predicate.Supersedes)
 		})
 		_, m, _ := w.attestation("team/up/library/"+repo, d)
-		w.clis("team/up/library/"+repo, d, m, "two", chains["two"])
+		w.clis("team/up/library/"+repo, d, m, "two", chains["two"], attest.PredicateType)
 	}
 
 	// --- the risk manager changes their mind: a new attestation says so

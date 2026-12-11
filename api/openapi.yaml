@@ -450,6 +450,29 @@ paths:
       responses:
         '200': {description: Register, content: {application/pdf: {schema: {type: string, format: binary}}}}
         default: {$ref: '#/components/responses/Error'}
+  /projects/{projectId}/vex:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {name: format, in: query, schema: {type: string, enum: [openvex, cyclonedx], default: openvex}}
+    get:
+      tags: [risks]
+      operationId: exportVEX
+      summary: What the project says about its findings, as VEX
+      description: >-
+        Every risk entry that is validated and not expired, with the status its
+        requester gave, and every open request as under_investigation. Products
+        are images of the internal registry as pkg:oci purls, by repository;
+        components are the packages' purls. OpenVEX 0.2.0, or CycloneDX 1.6 VEX
+        for Dependency-Track. Neither format has a field for approvers or the
+        expiry date: both are in the statement's notes (OpenVEX) or detail and
+        properties (CycloneDX).
+      responses:
+        '200':
+          description: VEX document
+          content:
+            application/json: {schema: {type: object, description: OpenVEX 0.2.0}}
+            application/vnd.cyclonedx+json: {schema: {type: object, description: CycloneDX 1.6}}
+        default: {$ref: '#/components/responses/Error'}
   /risks/decisions:
     get:
       tags: [risks]
@@ -1460,9 +1483,22 @@ components:
         likelihood: {type: integer, minimum: 1, maximum: 5, description: After mitigations}
         impact: {type: integer, minimum: 1, maximum: 5}
         mitigations: {type: string, maxLength: 4000}
-        treatment: {type: string, enum: [accept, mitigate, until_fix]}
-        justification: {type: string, maxLength: 4000}
+        treatment: {type: string, enum: [accept, mitigate, until_fix], description: For affected only; otherwise accept}
+        justification: {type: string, maxLength: 4000, description: Free text}
         expiresOn: {type: string, format: date}
+        status:
+          type: string
+          enum: [affected, not_affected, fixed]
+          default: affected
+          description: >-
+            What VEX will say. affected: the image is exposed and the risk is
+            accepted. not_affected: it cannot be exploited here, for the reason
+            vexJustification gives. fixed: the installed version has the fix,
+            although the scanner says otherwise. Each needs the same validation.
+        vexJustification:
+          type: string
+          enum: [component_not_present, vulnerable_code_not_present, vulnerable_code_not_in_execute_path, vulnerable_code_cannot_be_controlled_by_adversary, inline_mitigations_already_exist]
+          description: OpenVEX's justification, required for not_affected and only for it
     SubmitRiskRequest:
       type: object
       required: [registryId, repository, vuln, family, package, version, assessment]
@@ -1480,7 +1516,7 @@ components:
       properties: {riskId: {type: string, format: uuid}}
     RiskEntry:
       type: object
-      required: [id, projectId, projectSlug, registryId, registry, repository, vuln, family, package, version, severity, kev, status, assessment, score, level, byManager, requester, createdAt, validators, lastComment, needsSecond]
+      required: [id, projectId, projectSlug, registryId, registry, repository, vuln, family, package, version, components, severity, kev, status, assessment, score, level, byManager, requester, createdAt, validators, lastComment, needsSecond]
       properties:
         id: {type: string, format: uuid}
         projectId: {type: string, format: uuid}
@@ -1492,6 +1528,7 @@ components:
         family: {type: string}
         package: {type: string}
         version: {type: string}
+        components: {type: array, items: {type: string}, description: 'The packages as purls: for a distribution, the binary packages of the source package'}
         fixed: {type: string}
         severity: {type: string, enum: [high, critical]}
         kev: {type: boolean}

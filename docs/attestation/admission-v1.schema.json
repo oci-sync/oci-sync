@@ -124,8 +124,11 @@
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["id", "cve", "family", "package", "version", "severity", "kev", "justification", "requester", "approvers", "expires"],
+            "required": ["id", "cve", "family", "package", "version", "severity", "kev", "status", "components", "justification", "requester", "approvers", "expires"],
             "additionalProperties": false,
+            "if": {"properties": {"status": {"const": "not_affected"}}},
+            "then": {"required": ["vexJustification"]},
+            "else": {"not": {"required": ["vexJustification"]}},
             "properties": {
               "id": {"$ref": "#/$defs/uuid"},
               "cve": {"description": "The vulnerability's identifier, usually a CVE.", "type": "string", "minLength": 1},
@@ -134,13 +137,17 @@
               "version": {"type": "string"},
               "severity": {"enum": ["high", "critical"]},
               "kev": {"description": "Known exploited when it was accepted.", "type": "boolean"},
-              "justification": {"type": "string", "minLength": 1},
+              "status": {"description": "What VEX says of it. affected: the risk is accepted; not_affected: it cannot be exploited here; fixed: the installed version has the fix.", "enum": ["affected", "not_affected", "fixed"]},
+              "vexJustification": {"description": "OpenVEX's justification, for not_affected only.", "enum": ["component_not_present", "vulnerable_code_not_present", "vulnerable_code_not_in_execute_path", "vulnerable_code_cannot_be_controlled_by_adversary", "inline_mitigations_already_exist"]},
+              "components": {"description": "The packages, as purls without qualifiers.", "type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^pkg:"}},
+              "justification": {"description": "The requester's free text.", "type": "string", "minLength": 1},
               "requester": {"type": "string", "minLength": 1},
               "approvers": {"description": "The risk managers who validated it, in order. Two when the policy asks for a second one.", "type": "array", "minItems": 1, "items": {"type": "string"}},
               "expires": {"description": "Last day it is valid, in UTC.", "type": "string", "format": "date"}
             }
           }
         },
+        "vex": {"description": "The OpenVEX attestation of the accepted risks, attached and signed with this one: the media type and sha256 of its in-toto statement. Absent when no risk is relied on.", "$ref": "#/$defs/ref"},
         "timestamp": {"description": "When the decision was made.", "type": "string", "format": "date-time"},
         "validUntil": {"description": "When this attestation stops counting. Notation signatures expire then too.", "type": "string", "format": "date-time"},
         "supersedes": {

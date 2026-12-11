@@ -73,6 +73,7 @@ var Operations = map[string]Need{
 	"listRisks":         ProjectView,
 	"getRisk":           ProjectView,
 	"exportRegisterCSV": ProjectView,
+	"exportVEX":         ProjectView,
 	"exportRegisterPDF": ProjectView,
 	"submitRisk":        Contribute,
 	"renewRisk":         Contribute,

@@ -13,24 +13,34 @@ import (
 )
 
 const acceptedRiskDetails = `-- name: AcceptedRiskDetails :many
-SELECT e.id, e.vuln, e.family, e.package, e.version, e.severity, e.kev, e.expires_on, e.requester,
-    coalesce((SELECT a.justification FROM risk_assessments a WHERE a.entry_id = e.id ORDER BY a.version DESC LIMIT 1), '')::text AS justification,
+SELECT e.id, e.vuln, e.family, e.package, e.version, e.fixed, e.severity, e.kev, e.expires_on, e.requester, e.components, e.created_at, e.decided_at,
+    a.justification, a.status, a.vex_justification, a.treatment, a.mitigations,
     array(SELECT d.actor FROM risk_decisions d WHERE d.entry_id = e.id AND d.action = 'validated' ORDER BY d.id)::text[] AS approvers
-FROM risk_entries e WHERE e.id = ANY($1::uuid[]) ORDER BY e.vuln, e.package, e.version, e.id
+FROM risk_entries e
+JOIN risk_assessments a ON a.entry_id = e.id AND a.version = (SELECT max(x.version) FROM risk_assessments x WHERE x.entry_id = e.id)
+WHERE e.id = ANY($1::uuid[]) ORDER BY e.vuln, e.package, e.version, e.id
 `
 
 type AcceptedRiskDetailsRow struct {
-	ID            uuid.UUID
-	Vuln          string
-	Family        string
-	Package       string
-	Version       string
-	Severity      int32
-	Kev           bool
-	ExpiresOn     time.Time
-	Requester     string
-	Justification string
-	Approvers     []string
+	ID               uuid.UUID
+	Vuln             string
+	Family           string
+	Package          string
+	Version          string
+	Fixed            string
+	Severity         int32
+	Kev              bool
+	ExpiresOn        time.Time
+	Requester        string
+	Components       []string
+	CreatedAt        time.Time
+	DecidedAt        *time.Time
+	Justification    string
+	Status           string
+	VexJustification string
+	Treatment        string
+	Mitigations      string
+	Approvers        []string
 }
 
 // What an attestation says about each accepted risk it relies on.
@@ -49,11 +59,19 @@ func (q *Queries) AcceptedRiskDetails(ctx context.Context, ids []uuid.UUID) ([]A
 			&i.Family,
 			&i.Package,
 			&i.Version,
+			&i.Fixed,
 			&i.Severity,
 			&i.Kev,
 			&i.ExpiresOn,
 			&i.Requester,
+			&i.Components,
+			&i.CreatedAt,
+			&i.DecidedAt,
 			&i.Justification,
+			&i.Status,
+			&i.VexJustification,
+			&i.Treatment,
+			&i.Mitigations,
 			&i.Approvers,
 		); err != nil {
 			return nil, err
@@ -68,8 +86,8 @@ func (q *Queries) AcceptedRiskDetails(ctx context.Context, ids []uuid.UUID) ([]A
 
 const addAttestation = `-- name: AddAttestation :one
 INSERT INTO attestations (project_id, registry_id, repository, destination, subject, statement, statement_digest, admitted, risks, findings,
-    key_id, manifest, signature, bundle, issued_at, valid_until, supersedes)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id
+    key_id, manifest, signature, bundle, issued_at, valid_until, supersedes, vex_manifest, vex_signature, vex_bundle)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) RETURNING id
 `
 
 type AddAttestationParams struct {
@@ -90,6 +108,9 @@ type AddAttestationParams struct {
 	IssuedAt        time.Time
 	ValidUntil      time.Time
 	Supersedes      *uuid.UUID
+	VexManifest     string
+	VexSignature    string
+	VexBundle       string
 }
 
 func (q *Queries) AddAttestation(ctx context.Context, arg AddAttestationParams) (uuid.UUID, error) {
@@ -111,6 +132,9 @@ func (q *Queries) AddAttestation(ctx context.Context, arg AddAttestationParams) 
 		arg.IssuedAt,
 		arg.ValidUntil,
 		arg.Supersedes,
+		arg.VexManifest,
+		arg.VexSignature,
+		arg.VexBundle,
 	)
 	var id uuid.UUID
 	err := row.Scan(&id)
@@ -118,7 +142,7 @@ func (q *Queries) AddAttestation(ctx context.Context, arg AddAttestationParams) 
 }
 
 const attestationsOf = `-- name: AttestationsOf :many
-SELECT id, project_id, registry_id, repository, destination, subject, statement, statement_digest, admitted, risks, findings, key_id, manifest, signature, bundle, issued_at, valid_until, supersedes, superseded_at, superseded_reason FROM attestations WHERE destination = $1 AND subject = $2 ORDER BY issued_at, id
+SELECT id, project_id, registry_id, repository, destination, subject, statement, statement_digest, admitted, risks, findings, key_id, manifest, signature, bundle, issued_at, valid_until, supersedes, superseded_at, superseded_reason, vex_manifest, vex_signature, vex_bundle FROM attestations WHERE destination = $1 AND subject = $2 ORDER BY issued_at, id
 `
 
 type AttestationsOfParams struct {
@@ -156,6 +180,9 @@ func (q *Queries) AttestationsOf(ctx context.Context, arg AttestationsOfParams) 
 			&i.Supersedes,
 			&i.SupersededAt,
 			&i.SupersededReason,
+			&i.VexManifest,
+			&i.VexSignature,
+			&i.VexBundle,
 		); err != nil {
 			return nil, err
 		}
@@ -207,7 +234,7 @@ func (q *Queries) AttestationsToCheck(ctx context.Context, arg AttestationsToChe
 }
 
 const currentAttestation = `-- name: CurrentAttestation :one
-SELECT id, project_id, registry_id, repository, destination, subject, statement, statement_digest, admitted, risks, findings, key_id, manifest, signature, bundle, issued_at, valid_until, supersedes, superseded_at, superseded_reason FROM attestations WHERE destination = $1 AND subject = $2 AND superseded_at IS NULL
+SELECT id, project_id, registry_id, repository, destination, subject, statement, statement_digest, admitted, risks, findings, key_id, manifest, signature, bundle, issued_at, valid_until, supersedes, superseded_at, superseded_reason, vex_manifest, vex_signature, vex_bundle FROM attestations WHERE destination = $1 AND subject = $2 AND superseded_at IS NULL
 `
 
 type CurrentAttestationParams struct {
@@ -239,12 +266,15 @@ func (q *Queries) CurrentAttestation(ctx context.Context, arg CurrentAttestation
 		&i.Supersedes,
 		&i.SupersededAt,
 		&i.SupersededReason,
+		&i.VexManifest,
+		&i.VexSignature,
+		&i.VexBundle,
 	)
 	return i, err
 }
 
 const lockCurrentAttestation = `-- name: LockCurrentAttestation :one
-SELECT id, project_id, registry_id, repository, destination, subject, statement, statement_digest, admitted, risks, findings, key_id, manifest, signature, bundle, issued_at, valid_until, supersedes, superseded_at, superseded_reason FROM attestations WHERE destination = $1 AND subject = $2 AND superseded_at IS NULL FOR UPDATE
+SELECT id, project_id, registry_id, repository, destination, subject, statement, statement_digest, admitted, risks, findings, key_id, manifest, signature, bundle, issued_at, valid_until, supersedes, superseded_at, superseded_reason, vex_manifest, vex_signature, vex_bundle FROM attestations WHERE destination = $1 AND subject = $2 AND superseded_at IS NULL FOR UPDATE
 `
 
 type LockCurrentAttestationParams struct {
@@ -276,6 +306,9 @@ func (q *Queries) LockCurrentAttestation(ctx context.Context, arg LockCurrentAtt
 		&i.Supersedes,
 		&i.SupersededAt,
 		&i.SupersededReason,
+		&i.VexManifest,
+		&i.VexSignature,
+		&i.VexBundle,
 	)
 	return i, err
 }

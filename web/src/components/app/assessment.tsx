@@ -8,7 +8,7 @@ import { Alert, Badge } from '@/components/ui/surface'
 import type { S } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { addMonths, plural } from '@/lib/format'
-import { level, maxMonths, word } from '@/lib/risk'
+import { level, maxMonths, vexJustifications, vexStatuses, word } from '@/lib/risk'
 import { FormError, Severity } from './common'
 
 const scaleL = ['', 'Rare', 'Unlikely', 'Possible', 'Likely', 'Almost certain']
@@ -55,6 +55,9 @@ export function AssessmentForm({ start, policy, subject, submit, cancel, action 
   const latest = months ? addMonths(months) : ''
   const kev = [subject].flat().filter((x) => x.kev).length
   const late = months > 0 && a.expiresOn > latest
+  const status = a.status ?? 'affected'
+  // Only an affected image can be mitigated or wait for a fix; the others are accepted as they are.
+  const setStatus = (s: (typeof vexStatuses)[number]) => put({ status: s, vexJustification: s === 'not_affected' ? (a.vexJustification ?? 'vulnerable_code_not_in_execute_path') : undefined, ...(s === 'affected' ? {} : { treatment: 'accept' as const }) })
   return (
     <form className="space-y-5" onSubmit={async (e) => { e.preventDefault(); setBusy(true); setError(undefined); try { await submit(a) } catch (x) { setError(x) } finally { setBusy(false) } }}>
       {Array.isArray(subject) ? <Subjects list={subject} /> : <dl className="grid gap-x-6 gap-y-2 rounded-lg bg-subtle p-4 text-sm sm:grid-cols-2">
@@ -62,6 +65,11 @@ export function AssessmentForm({ start, policy, subject, submit, cancel, action 
         <div><dt className="text-xs font-semibold text-muted">Scanner severity</dt><dd className="mt-0.5 flex gap-1"><Severity s={subject.severity} />{subject.kev && <Badge tone="critical">Known exploited</Badge>}</dd></div>
       </dl>}
       {kev > 0 && policy.secondForKev && <Alert tone="warn">{Array.isArray(subject) ? `${plural(kev, 'finding is', 'findings are')} known to be exploited, so two risk managers must validate ${kev === 1 ? 'it' : 'each of them'}.` : 'It is known to be exploited, so two risk managers must validate this entry.'}</Alert>}
+      <div className="grid gap-5 md:grid-cols-2">
+        <Field label="Status" hint="What the exported VEX will say about the image">{(p) => <Select {...p} value={status} onChange={(e) => setStatus(e.target.value as (typeof vexStatuses)[number])}>{vexStatuses.map((x) => <option key={x} value={x}>{word(x)}</option>)}</Select>}</Field>
+        {status === 'not_affected' && <Field label="Why it is not affected" required>{(p) => <Select {...p} value={a.vexJustification} onChange={(e) => put({ vexJustification: e.target.value as S['Assessment']['vexJustification'] })}>{vexJustifications.map((x) => <option key={x} value={x}>{word(x)}</option>)}</Select>}</Field>}
+        {status === 'fixed' && <p className="self-end text-sm text-muted">The installed version has the fix, although the scanner says otherwise.</p>}
+      </div>
       <div className="grid gap-5 md:grid-cols-2">
         <div className="space-y-4">
           <Field label="Exposure">{(p) => <Select {...p} value={a.exposure} onChange={(e) => put({ exposure: e.target.value as S['Assessment']['exposure'] })}>{['internet', 'internal', 'isolated'].map((x) => <option key={x} value={x}>{word(x)}</option>)}</Select>}</Field>
@@ -73,7 +81,7 @@ export function AssessmentForm({ start, policy, subject, submit, cancel, action 
       {!months && <Alert tone="error" title="This risk is too high to accept">Reduce the likelihood or the impact with mitigations, or move to a fixed version.</Alert>}
       <Field label="Mitigations and compensating controls" required={a.treatment === 'mitigate'}>{(p) => <Textarea {...p} minLength={a.treatment === 'mitigate' ? 10 : undefined} maxLength={4000} value={a.mitigations ?? ''} onChange={(e) => put({ mitigations: e.target.value })} />}</Field>
       <div className="grid gap-5 md:grid-cols-2">
-        <Field label="Requested treatment">{(p) => <Select {...p} value={a.treatment} onChange={(e) => put({ treatment: e.target.value as S['Assessment']['treatment'] })}>{['accept', 'mitigate', 'until_fix'].map((x) => <option key={x} value={x}>{word(x)}</option>)}</Select>}</Field>
+        {status === 'affected' && <Field label="Requested treatment">{(p) => <Select {...p} value={a.treatment} onChange={(e) => put({ treatment: e.target.value as S['Assessment']['treatment'] })}>{['accept', 'mitigate', 'until_fix'].map((x) => <option key={x} value={x}>{word(x)}</option>)}</Select>}</Field>}
         <Field label="Expires on" required hint={months ? `At the latest ${latest}` : undefined} error={late ? `A ${lv} risk may be accepted until ${latest} at the latest.` : undefined}>{(p) => <Input {...p} type="date" min={addMonths(0)} max={latest || undefined} value={a.expiresOn} onChange={(e) => put({ expiresOn: e.target.value })} />}</Field>
       </div>
       <Field label="Justification" required hint="Why the risk is acceptable, for the risk manager and the audit trail. At least 10 characters.">{(p) => <Textarea {...p} minLength={10} maxLength={4000} value={a.justification} onChange={(e) => put({ justification: e.target.value })} />}</Field>
