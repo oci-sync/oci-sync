@@ -11,13 +11,18 @@ file are described in [security/](security/README.md).
 Every image and chart that OCI Sync releases is signed with **cosign keyless** by
 the release workflow of `github.com/oci-sync/oci-sync`, on its `vX.Y.Z` tag.
 
+<!-- verify-release: run by .github/workflows/release.yml, the same in README.md and SECURITY.md -->
 ```sh
 cosign verify ghcr.io/oci-sync/oci-sync:X.Y.Z \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github\.com/oci-sync/oci-sync/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$'
+cosign verify ghcr.io/oci-sync/charts/oci-sync:X.Y.Z \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github\.com/oci-sync/oci-sync/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$'
 ```
 
-The chart is verified the same way, as `ghcr.io/oci-sync/charts/oci-sync:X.Y.Z`.
+The first command verifies the image, the second the chart. The release workflow
+runs both on every release, before the GitHub Release is created.
 
 ### In Kubernetes, with Kyverno
 

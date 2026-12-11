@@ -7,7 +7,8 @@
 # The image is pushed by digest first, scanned, and only tagged once the scan
 # passes and it is signed. SLSA provenance, the CycloneDX SBOM and the
 # vulnerability report are attached to it as signed OCI referrers (keyless,
-# Sigstore). The image and the chart are signed with cosign keyless: see
+# Sigstore). The image and the chart are signed with cosign keyless, then
+# verified with the commands README.md and SECURITY.md document: see
 # .github/actions/sign and SECURITY.md.
 name: Release
 
@@ -56,6 +57,37 @@ jobs:
             # Same commit, same image: every timestamp comes from the commit.
             echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)"
           } >> "$GITHUB_ENV"
+
+      # README.md and SECURITY.md tell users how to verify a release, in a block
+      # marked <!-- verify-release -->. Both must give exactly these commands,
+      # with the issuer and the identity this workflow signs with; it is checked
+      # here, before anything is published. "Verify the release" runs the block
+      # at the end, with X.Y.Z filled in, and outside oci-sync/oci-sync this
+      # repository's owner and name.
+      - name: Check the documented verification
+        run: |
+          cat > "$RUNNER_TEMP/expected.sh" <<'EOF'
+          cosign verify ghcr.io/oci-sync/oci-sync:X.Y.Z \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp '^https://github\.com/oci-sync/oci-sync/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$'
+          cosign verify ghcr.io/oci-sync/charts/oci-sync:X.Y.Z \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp '^https://github\.com/oci-sync/oci-sync/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$'
+          EOF
+          for doc in README.md SECURITY.md; do
+            awk '/^<!-- verify-release/ {m = 1; next} m && /^```/ {if (b) exit; b = 1; next} b' "$doc" > "$RUNNER_TEMP/documented.sh"
+            if ! diff -u "$RUNNER_TEMP/expected.sh" "$RUNNER_TEMP/documented.sh"; then
+              echo "::error file=$doc::its verify-release block differs from the release workflow's"; exit 1
+            fi
+          done
+          repo="$GITHUB_REPOSITORY"
+          s=$(<"$RUNNER_TEMP/expected.sh")
+          s=${s//X.Y.Z/$VERSION}
+          s=${s//"ghcr.io/oci-sync/"/"${IMAGE%/oci-sync}/"}
+          s=${s//"com/oci-sync/oci-sync/"/"com/${repo//./\\.}/"}
+          printf '%s\n' "$s" > "$RUNNER_TEMP/verify-release.sh"
+          bash -n "$RUNNER_TEMP/verify-release.sh"
+          cat "$RUNNER_TEMP/verify-release.sh"
 
       - name: Log in to ghcr.io
         env:
@@ -156,6 +188,11 @@ jobs:
           if [ "$tagged" != "$DIGEST" ]; then
             echo "::error::$IMAGE:$VERSION is $tagged, expected $DIGEST"; exit 1
           fi
+
+      # As README.md and SECURITY.md document it, by tag, as users will. No
+      # GitHub Release if it fails. cosign was installed by the sign action.
+      - name: Verify the release
+        run: bash -e "$RUNNER_TEMP/verify-release.sh"
 
       - name: Create the GitHub Release
         env:

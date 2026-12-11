@@ -69,9 +69,21 @@ repository and digest below. Every commit on `main` also publishes
 `ghcr.io/oci-sync/oci-sync:main` and `:sha-<commit>`, to try changes before a release. They
 have no chart, are not rescanned, and are deleted after 30 days.
 
-Images and charts are signed with cosign keyless, by the release workflow.
-[SECURITY.md](SECURITY.md#verifying-a-release) explains how to verify a release, with
-cosign or the Kyverno policy in [deploy/verify/](deploy/verify/kyverno).
+Images and charts are signed with cosign keyless, by the release workflow. To verify
+a release, the image and then the chart:
+
+<!-- verify-release: run by .github/workflows/release.yml, the same in README.md and SECURITY.md -->
+```sh
+cosign verify ghcr.io/oci-sync/oci-sync:X.Y.Z \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github\.com/oci-sync/oci-sync/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$'
+cosign verify ghcr.io/oci-sync/charts/oci-sync:X.Y.Z \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github\.com/oci-sync/oci-sync/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$'
+```
+
+[SECURITY.md](SECURITY.md#verifying-a-release) explains what this checks, and how to
+verify in the cluster with the Kyverno policy in [deploy/verify/](deploy/verify/kyverno).
 
 **3. Secrets.** Registry credentials are encrypted before they are stored. With the
 default provider, only the builder can decrypt them: the API gets the public half.

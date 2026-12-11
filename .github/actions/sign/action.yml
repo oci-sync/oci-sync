@@ -32,7 +32,8 @@ runs:
           cosign sign --yes "$ref"
         done <<<"$REFERENCES"
 
-    # As a user would, with the identity SECURITY.md gives.
+    # With the exact identity of this run. The release workflow then runs the
+    # commands that README.md and SECURITY.md give users.
     - name: Verify the signatures
       shell: bash
       env:
