@@ -113,6 +113,7 @@ services:
       OCISYNC_SIGN_VAULT_ADDR: https://openbao:8200
       OCISYNC_SIGN_VAULT_TOKEN_PATH: /state/openbao.token
       OCISYNC_SIGN_VAULT_CA_FILE: /state/ca.pem
+      OCISYNC_ATTESTATION_FORMATS: notation,cosign
       OCISYNC_SMTP_HOST: mail
       OCISYNC_SMTP_PORT: "1025"
       OCISYNC_SMTP_FROM: oci-sync@corp.test

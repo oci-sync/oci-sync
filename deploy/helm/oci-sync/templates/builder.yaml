@@ -110,6 +110,8 @@ spec:
             {{- if .awsKms }}{{ $_ := set $env "SIGN_AWS_KMS" "true" }}{{ end }}
             {{- if .azure }}{{ $_ := set $env "SIGN_AZURE" "true" }}{{ end }}
             {{- if .pkcs11.enabled }}{{ $_ := set $env "SIGN_PKCS11_SOCKET" "/run/oci-sync-p11/p11.sock" }}{{ end }}
+            {{- $_ := set $env "ATTESTATION_FORMATS" (join "," .attestations.formats) }}
+            {{- $_ := set $env "ATTESTATION_DAYS" (int .attestations.days) }}
             {{- end }}
             {{- with .Values.smtp }}
             {{- if .host }}

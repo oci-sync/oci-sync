@@ -40,6 +40,8 @@ import (
 	"github.com/regclient/regclient/types/errs"
 	"github.com/regclient/regclient/types/manifest"
 	"github.com/regclient/regclient/types/ref"
+
+	"ocisync/internal/attest"
 )
 
 // Registry is the internal registry.
@@ -104,6 +106,16 @@ func (r *Repo) Digest(ctx context.Context, reference string) (string, error) {
 		return "", nil
 	}
 	return d.Digest.String(), explain(err)
+}
+
+// Describe is what a digest names, as a subject is described: media type
+// and size. It is not found, with no error, when the registry does not have it.
+func (r *Repo) Describe(ctx context.Context, dig string) (ocispec.Descriptor, bool, error) {
+	d, err := r.resolve(ctx, dig)
+	if errors.Is(err, errs.ErrNotFound) {
+		return d, false, nil
+	}
+	return d, err == nil, explain(err)
 }
 
 func (r *Repo) resolve(ctx context.Context, reference string) (ocispec.Descriptor, error) {
@@ -299,13 +311,63 @@ const (
 	envelope     = "application/jose+json"
 )
 
+// Attestation is a statement about an image, signed in one format or both.
+type Attestation struct {
+	Statement []byte
+	Issued    time.Time
+	// Notation, if set, signs the referrer that holds the statement. The
+	// signature expires after Expiry.
+	Notation notation.Signer
+	Chain    []*x509.Certificate
+	Expiry   time.Duration
+	// Bundle, if set, is a cosign bundle of the statement, attached as cosign
+	// v3 attaches one.
+	Bundle []byte
+}
+
+// Attested is what Attest wrote: digests of the manifests.
+type Attested struct{ Statement, Signature, Bundle string }
+
+// Attest attaches an admission attestation to an image that is already in the
+// registry, and signs it. Each manifest is read back from the referrers list.
+func (r *Repo) Attest(ctx context.Context, subject ocispec.Descriptor, a Attestation) (Attested, error) {
+	var out Attested
+	created := map[string]string{ocispec.AnnotationCreated: a.Issued.UTC().Format(time.RFC3339)}
+	if a.Notation != nil {
+		config := ocispec.Descriptor{MediaType: ocispec.MediaTypeEmptyJSON, Digest: digest.FromBytes(empty), Size: int64(len(empty))}
+		d, err := r.attach(ctx, subject, attest.ArtifactType, config, attest.PayloadType, a.Statement, created)
+		if err != nil {
+			return out, err
+		}
+		out.Statement = d.Digest.String()
+		if out.Signature, err = r.SignUntil(ctx, d, a.Notation, a.Chain, a.Expiry); err != nil {
+			return out, err
+		}
+	}
+	if a.Bundle != nil {
+		d, err := r.Attach(ctx, subject, attest.BundleType, a.Bundle, attest.BundleAnnotations(a.Issued))
+		if err != nil {
+			return out, err
+		}
+		out.Bundle = d.Digest.String()
+	}
+	return out, nil
+}
+
 // Sign adds a Notation signature to a manifest that is already in the registry,
 // then reads it back and verifies it as a cluster would. It returns the digest
 // of the signature's manifest.
 func (r *Repo) Sign(ctx context.Context, subject ocispec.Descriptor, s notation.Signer, chain []*x509.Certificate) (string, error) {
+	return r.SignUntil(ctx, subject, s, chain, 0)
+}
+
+// SignUntil is Sign for a signature that expires after a while: Notation
+// refuses it then, at the strict verification level clusters use.
+func (r *Repo) SignUntil(ctx context.Context, subject ocispec.Descriptor, s notation.Signer, chain []*x509.Certificate, expiry time.Duration) (string, error) {
 	repo := &notary{r: r}
 	ref := r.Name + "@" + subject.Digest.String()
-	if _, err := notation.Sign(ctx, s, repo, notation.SignOptions{SignerSignOptions: notation.SignerSignOptions{SignatureMediaType: envelope, SigningAgent: "oci-sync"}, ArtifactReference: ref}); err != nil {
+	opts := notation.SignerSignOptions{SignatureMediaType: envelope, SigningAgent: "oci-sync", ExpiryDuration: expiry}
+	if _, err := notation.Sign(ctx, s, repo, notation.SignOptions{SignerSignOptions: opts, ArtifactReference: ref}); err != nil {
 		return "", explain(err)
 	}
 	if err := r.Verify(ctx, subject.Digest.String(), repo.pushed, chain); err != nil {

@@ -126,6 +126,12 @@ signing:
     extraVolumes: []
     extraVolumeMounts: []
     resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+  # Signed proof of each admission, attached to the image. cosign needs an
+  # ECDSA P-256 key. Each attestation expires after this many days at most,
+  # and is re-issued before it does.
+  attestations:
+    formats: [notation] # notation, cosign or both
+    days: 30
 
 smtp:
   host: ""

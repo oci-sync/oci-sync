@@ -1,4 +1,6 @@
 export CGO_ENABLED = 0
+# What attestations say issued them.
+VERSION ?= dev
 
 .PHONY: build web generate test linkcheck image e2e e2e-local registries alerts
 build: web
@@ -10,7 +12,7 @@ web:
 
 .PHONY: binary
 binary:
-	go build -trimpath -ldflags='-s -w' -o bin/oci-sync ./cmd/oci-sync
+	go build -trimpath -ldflags='-s -w -X ocisync/internal/version.Version=$(VERSION)' -o bin/oci-sync ./cmd/oci-sync
 
 # Needs sqlc v1.31.1 and oapi-codegen v2.8.2 on PATH.
 generate:

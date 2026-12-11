@@ -17,6 +17,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -25,6 +26,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -45,9 +47,13 @@ import (
 	"github.com/notaryproject/notation-go/verifier"
 	"github.com/notaryproject/notation-go/verifier/trustpolicy"
 	"github.com/notaryproject/notation-go/verifier/truststore"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	_ "modernc.org/sqlite" // writes the Java database
+	"oras.land/oras-go/v2/content"
 	oras "oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
+
+	"ocisync/internal/attest"
 
 	"ocisync/internal/scan/scantest"
 )
@@ -247,12 +253,98 @@ func (w *world) signed(repo, digest, cn string) error {
 		TrustStores: []string{"ca:e2e"}, TrustedIdentities: []string{"x509.subject: C=CH,ST=ZH,O=E2E,CN=" + cn}}}}
 	v, err := verifier.New(pol, truststore.NewX509TrustStore(dir.NewSysFS(home)), nil)
 	must(w.t, err)
+	_, _, err = notation.Verify(context.Background(), v, nreg.NewRepository(w.repo(repo)), notation.VerifyOptions{ArtifactReference: w.internal().outside + "/" + repo + "@" + digest, MaxSignatureAttempts: 10})
+	return err
+}
+
+// repo reads the internal registry as a cluster does.
+func (w *world) repo(repo string) *oras.Repository {
 	host := w.internal().outside
 	rep, err := oras.NewRepository(host + "/" + repo)
 	must(w.t, err)
 	rep.Client = &auth.Client{Client: w.f.client(), Credential: auth.StaticCredential(host, auth.Credential{Username: "oci-sync", Password: registryPassword})}
-	_, _, err = notation.Verify(context.Background(), v, nreg.NewRepository(rep), notation.VerifyOptions{ArtifactReference: host + "/" + repo + "@" + digest, MaxSignatureAttempts: 10})
-	return err
+	return rep
+}
+
+// attestation finds the admission attestations of an image among its
+// referrers, and returns the newest, the manifest it is in and how many there are.
+func (w *world) attestation(repo, digest string) (attest.Statement, string, int) {
+	w.t.Helper()
+	ctx, rep := context.Background(), w.repo(repo)
+	img, err := rep.Resolve(ctx, digest)
+	must(w.t, err)
+	var list []ocispec.Descriptor
+	must(w.t, rep.Referrers(ctx, img, attest.ArtifactType, func(l []ocispec.Descriptor) error { list = append(list, l...); return nil }))
+	var newest attest.Statement
+	manifest := ""
+	for _, d := range list {
+		raw, err := content.FetchAll(ctx, rep, d)
+		must(w.t, err)
+		var m ocispec.Manifest
+		must(w.t, json.Unmarshal(raw, &m))
+		if len(m.Layers) != 1 {
+			w.t.Fatalf("%s: %d layers", d.Digest, len(m.Layers))
+		}
+		raw, err = content.FetchAll(ctx, rep, m.Layers[0])
+		must(w.t, err)
+		st, err := attest.Unmarshal(raw)
+		must(w.t, err)
+		if manifest == "" || st.Predicate.Timestamp.After(newest.Predicate.Timestamp) {
+			newest, manifest = st, d.Digest.String()
+		}
+	}
+	if manifest == "" {
+		w.t.Fatalf("%s@%s has no attestation", repo, digest)
+	}
+	return newest, manifest, len(list)
+}
+
+// clis verifies an attestation with the commands the README documents, when
+// OCISYNC_TEST_NOTATION and OCISYNC_TEST_COSIGN name them.
+func (w *world) clis(repo, digest, manifest, cn, chain string) {
+	w.t.Helper()
+	notationBin, cosignBin := os.Getenv("OCISYNC_TEST_NOTATION"), os.Getenv("OCISYNC_TEST_COSIGN")
+	if notationBin == "" && cosignBin == "" {
+		return
+	}
+	home := w.t.TempDir()
+	write := func(p string, b []byte) string {
+		p = filepath.Join(home, p)
+		must(w.t, os.MkdirAll(filepath.Dir(p), 0o700))
+		must(w.t, os.WriteFile(p, b, 0o600))
+		return p
+	}
+	host := w.internal().outside
+	write(".docker/config.json", fmt.Appendf(nil, `{"auths":{%q:{"auth":%q}}}`, host, base64.StdEncoding.EncodeToString([]byte("oci-sync:"+registryPassword))))
+	env := append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"), "DOCKER_CONFIG="+filepath.Join(home, ".docker"),
+		"SSL_CERT_FILE="+filepath.Join(w.f.dir, "ca.pem"))
+	run := func(bin string, args ...string) string {
+		cmd := exec.Command(bin, args...)
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			w.t.Errorf("%s %s: %v\n%s", filepath.Base(bin), strings.Join(args, " "), err, out)
+		}
+		return string(out)
+	}
+	if notationBin != "" {
+		write(".config/notation/truststore/x509/ca/company/root.pem", certPEM(w.ca.Raw))
+		write(".config/notation/trustpolicy.json", fmt.Appendf(nil, `{"version":"1.0","trustPolicies":[{"name":"admitted","registryScopes":["*"],
+			"signatureVerification":{"level":"strict"},"trustStores":["ca:company"],"trustedIdentities":["x509.subject: C=CH,ST=ZH,O=E2E,CN=%s"]}]}`, cn))
+		run(notationBin, "verify", "--username", "oci-sync", "--password", registryPassword, host+"/"+repo+"@"+manifest)
+	}
+	if cosignBin != "" {
+		blk, _ := pem.Decode([]byte(chain))
+		leaf, err := x509.ParseCertificate(blk.Bytes)
+		must(w.t, err)
+		der, err := x509.MarshalPKIXPublicKey(leaf.PublicKey)
+		must(w.t, err)
+		key := write("cosign.pub", pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+		out := run(cosignBin, "verify-attestation", "--key", key, "--type", attest.PredicateType, "--insecure-ignore-tlog=true", host+"/"+repo+"@"+digest)
+		if !strings.Contains(out, `"payloadType":"application/vnd.in-toto+json"`) {
+			w.t.Errorf("cosign printed no attestation:\n%s", out)
+		}
+	}
 }
 
 type run struct {
@@ -373,7 +465,7 @@ func TestEndToEnd(t *testing.T) {
 		"FEEDS_DIRECT": "true", "MAVEN_DIRECT": "true", "MAVEN_URLS": "https://" + s.feeds() + "/maven", "FEED_OSV_ECOSYSTEMS": "npm,Alpine",
 		"FEED_TRIVY_DB": s.upstream().inside + "/aquasec/trivy-db:2", "FEED_TRIVY_JAVA_DB": s.upstream().inside + "/aquasec/trivy-java-db:1", "FEED_TRIVY_CHECKS": s.upstream().inside + "/aquasec/trivy-checks:2",
 		"FEED_OSV": "https://" + s.feeds() + "/osv", "FEED_NVD": "https://" + s.feeds() + "/nvd", "FEED_KEV": "https://" + s.feeds() + "/kev.json", "FEED_EPSS": "https://" + s.feeds() + "/epss.csv.gz",
-		"SSL_CERT_FILE": in + "/ca.pem"}))
+		"ATTESTATION_FORMATS": "notation,cosign", "SSL_CERT_FILE": in + "/ca.pem"}))
 	eventually(t, "API", func() (bool, string) {
 		r, err := f.client().Get(s.api() + "/")
 		if err != nil {
@@ -403,8 +495,10 @@ func TestEndToEnd(t *testing.T) {
 		}
 		return ok, fmt.Sprintf("%+v", feeds)
 	})
+	chains := map[string]string{}
 	useKey := func(n string) {
-		id := admin.tested("/platform/signing-tests", M{"source": "vault", "ref": "transit/" + n + "@1", "chain": w.key(n)})
+		chains[n] = w.key(n)
+		id := admin.tested("/platform/signing-tests", M{"source": "vault", "ref": "transit/" + n + "@1", "chain": chains[n]})
 		admin.want("POST", "/platform/signing-keys", M{"testId": id, "name": n, "activate": true}, nil)
 	}
 	useKey("one")
@@ -436,6 +530,14 @@ func TestEndToEnd(t *testing.T) {
 	if w.signed("team/up/library/clean", clean, "two") == nil {
 		t.Fatal("notation accepts a key that signed nothing, so this test proves nothing")
 	}
+	// It carries signed proof of why it was admitted.
+	st, m, n := w.attestation("team/up/library/clean", clean)
+	if p := st.Predicate; n != 1 || !p.Admitted || len(p.Gates) != 3 || len(p.Risks) != 0 || p.Source.Digest != clean || p.Source.Registry != "up" || p.Image.Tag != "1.0" ||
+		len(p.Evidence) != 1 || len(p.Evidence[0].SBOMs) != 2 || p.Evidence[0].ScanReport == nil || p.Supersedes != nil || st.Subject[0].Digest["sha256"] != strings.TrimPrefix(clean, "sha256:") {
+		t.Errorf("%d attestations, the newest: %+v", n, st)
+	}
+	must(t, w.signed("team/up/library/clean", m, "one"))
+	w.clis("team/up/library/clean", clean, m, "one", chains["one"])
 
 	// --- an image that is blocked stays outside
 	badRule := olivia.rule(project.ID, reg.ID, "library/bad", "^1")
@@ -477,6 +579,15 @@ func TestEndToEnd(t *testing.T) {
 		return d == bad, d
 	})
 	must(t, w.signed("team/up/library/bad", bad, "one")) // signed before it got its tag
+	// Its attestation names the accepted risk, who asked and who agreed.
+	st, m, _ = w.attestation("team/up/library/bad", bad)
+	if p := st.Predicate; !p.Admitted || len(p.Risks) != 1 || p.Risks[0].ID.String() != risk.RiskID || p.Risks[0].CVE != "CVE-2026-1001" || p.Risks[0].Requester != "olivia" ||
+		len(p.Risks[0].Approvers) != 1 || p.Risks[0].Approvers[0] != "rene" || p.Risks[0].Justification != "The service has no TLS listener." ||
+		p.ValidUntil.After(time.Now().AddDate(0, 0, 22)) {
+		t.Errorf("%+v", p)
+	}
+	must(t, w.signed("team/up/library/bad", m, "one"))
+	w.clis("team/up/library/bad", bad, m, "one", chains["one"])
 	eventually(t, "run of the decision", func() (bool, string) {
 		var runs []struct{ Trigger, Status string }
 		olivia.want("GET", P+"/rules/"+badRule+"/runs", nil, &runs)
@@ -505,6 +616,26 @@ func TestEndToEnd(t *testing.T) {
 			return err == nil, fmt.Sprint(err)
 		})
 		must(t, w.signed("team/up/library/"+repo, d, "one")) // until the old key is deleted
+		// So are the attestations: anew, and the old ones stay.
+		eventually(t, "attesting "+repo+" again", func() (bool, string) {
+			st, m, n := w.attestation("team/up/library/"+repo, d)
+			return n == 2 && st.Predicate.Supersedes != nil && st.Predicate.Supersedes.Reason == "the signing key was rotated" && w.signed("team/up/library/"+repo, m, "two") == nil,
+				fmt.Sprintf("%d attestations, the newest: %+v", n, st.Predicate.Supersedes)
+		})
+		_, m, _ := w.attestation("team/up/library/"+repo, d)
+		w.clis("team/up/library/"+repo, d, m, "two", chains["two"])
+	}
+
+	// --- the risk manager changes their mind: a new attestation says so
+	rene.want("POST", decide, M{"action": "reject", "comment": "A listener was found."}, nil)
+	eventually(t, "the revocation to be attested", func() (bool, string) {
+		st, m, n := w.attestation("team/up/library/bad", bad)
+		p := st.Predicate
+		return n == 3 && !p.Admitted && len(p.Risks) == 0 && p.Supersedes != nil && p.Supersedes.Reason == "an accepted risk it relied on expired or was revoked" &&
+			w.signed("team/up/library/bad", m, "two") == nil, fmt.Sprintf("%d attestations, the newest: %+v", n, p)
+	})
+	if got := w.digest("team/up/library/bad:1.0"); got != bad {
+		t.Errorf("the image was removed: %q", got)
 	}
 
 	// --- it can be watched, and it told nobody its secrets

@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# Requires every image a pod runs from registry.internal to carry an OCI Sync
+# admission attestation that admits it: an in-toto statement of predicate type
+# https://github.com/oci-sync/oci-sync/attestation/admission/v1, attached as a
+# referrer of type application/vnd.oci-sync.admission.v1+json, with a Notation
+# signature from your company's CA (OCISYNC_ATTESTATION_FORMATS includes
+# notation, the default). The schema is docs/attestation/admission-v1.schema.json.
+#
+# Before applying it:
+#   1. Replace the certificate below with your CA: the root of the chain of
+#      OCI Sync's signing key (Platform -> Signing and trust -> Export for the
+#      cluster). The CA should issue nothing else, since any certificate it
+#      issues is trusted.
+#   2. Change registry.internal (twice) to your internal registry.
+#   3. If Kyverno needs an account to read the registry, add
+#        credentials:
+#          secrets: [<pull secret in Kyverno's namespace>]
+#      under spec.
+#
+# Attestations are short-lived. Their Notation signature expires with them, and
+# Kyverno verifies at the strict level, so an expired one no longer counts.
+# Kyverno uses the first attestation that verifies, not the newest: a revoked
+# risk takes effect once the attestation issued before it expires, at the
+# latest after OCISYNC_ATTESTATION_DAYS. Kyverno refuses an image with more than
+# 50 attestations of this type.
+#
+# Needs Kyverno 1.17 or later (ImageValidatingPolicy v1).
+#
+# It refuses pods (Deny), and refuses them as well when the check cannot run
+# (failurePolicy: Fail). To try it first without refusing anything:
+#   validationActions: [Audit]
+#   failurePolicy: Ignore
+# and read the PolicyReports.
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: verify-admitted-images
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  webhookConfiguration:
+    timeoutSeconds: 30
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, pods/ephemeralcontainers]
+  matchImageReferences:
+    - glob: registry.internal/*
+  validationConfigurations:
+    mutateDigest: true # run the digest that was verified, not a tag
+    verifyDigest: true
+    required: true
+  attestors:
+    - name: company
+      notary:
+        certs:
+          value: |-
+            -----BEGIN CERTIFICATE-----
+            REPLACE THIS WITH YOUR COMPANY'S CA CERTIFICATE, IN PEM
+            -----END CERTIFICATE-----
+  attestations:
+    - name: admission
+      referrer:
+        type: application/vnd.oci-sync.admission.v1+json
+  variables:
+    # Kyverno counts an image outside matchImageReferences as unverified, so
+    # only the internal registry's images are checked.
+    - name: internalImages
+      expression: >-
+        (images.containers + images.initContainers + images.ephemeralContainers)
+        .filter(image, image.startsWith('registry.internal/'))
+  validations:
+    - expression: >-
+        variables.internalImages.all(image,
+        verifyAttestationSignatures(image, attestations.admission, [attestors.company]) > 0 &&
+        extractPayload(image, attestations.admission).predicateType == 'https://github.com/oci-sync/oci-sync/attestation/admission/v1' &&
+        extractPayload(image, attestations.admission).predicate.admitted == true)
+      message: >-
+        An image from registry.internal has no valid OCI Sync attestation that admits it:
+        it did not go through OCI Sync, its attestation expired, or an accepted risk it
+        relied on expired or was revoked.

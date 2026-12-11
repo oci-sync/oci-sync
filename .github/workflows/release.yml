@@ -104,7 +104,7 @@ jobs:
         run: |
           docker buildx build . --target oci-sync \
             --platform linux/amd64,linux/arm64 \
-            --build-arg SOURCE_DATE_EPOCH \
+            --build-arg SOURCE_DATE_EPOCH --build-arg VERSION \
             --provenance=false --sbom=false \
             --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true,rewrite-timestamp=true" \
             --metadata-file build.json

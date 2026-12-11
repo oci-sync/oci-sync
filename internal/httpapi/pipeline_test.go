@@ -319,7 +319,8 @@ func newLine(t *testing.T) *line {
 	l.work = &jobs.Work{Cache: l.cache, Feeds: feeds, Notify: &notify.Sender{Store: e.store, Secrets: dec, Egress: f, Options: opts}, Pipeline: &pipeline.Pipeline{Store: e.store, Conn: conn, Cache: l.cache, Feeds: feeds,
 		Runner: &scan.Runner{Work: l.dir + "/work", MaxMemory: 4 << 30, Timeout: 2 * time.Minute},
 		Maven:  &maven.Proxy{Mirrors: []string{web.URL + "/maven2"}, Client: hc}, MaxImage: 1 << 30, MaxUnpacked: 1 << 30,
-		Target: &target.Registry{Host: l.internal.host, Client: hc.Client}, Signers: &signing.Signers{Backends: map[string]signing.Backend{signing.Vault: l.keys}}}}
+		Target: &target.Registry{Host: l.internal.host, Client: hc.Client}, Signers: &signing.Signers{Backends: map[string]signing.Backend{signing.Vault: l.keys}},
+		Attest: pipeline.Attestations{Notation: true, Cosign: true, Lifetime: 30 * 24 * time.Hour}}}
 	if l.client, err = jobs.NewBuilder(e.store, conn, l.work); err != nil {
 		t.Fatal(err)
 	}

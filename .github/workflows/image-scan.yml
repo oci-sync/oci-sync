@@ -96,12 +96,13 @@ jobs:
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      # Built like a release, so a release of the same commit has the same digest.
+      # Built like a release. Only the version stamped into it differs: what the
+      # attestations it issues name.
       - name: Build and push
         run: |
           docker buildx build . --target oci-sync \
             --platform linux/amd64,linux/arm64 \
-            --build-arg SOURCE_DATE_EPOCH \
+            --build-arg SOURCE_DATE_EPOCH --build-arg VERSION="main-${GITHUB_SHA::7}" \
             --provenance=false --sbom=false \
             --tag "$IMAGE:main" --tag "$IMAGE:sha-${GITHUB_SHA::7}" \
             --output type=image,push=true,rewrite-timestamp=true \

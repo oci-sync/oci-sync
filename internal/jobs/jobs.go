@@ -96,12 +96,15 @@ func NewBuilder(store *db.Store, conn *registry.Connector, work *Work) (*Client,
 		river.AddWorker(w, &trustTestWorker{store: store, p: work.Pipeline})
 		river.AddWorker(w, &resignWorker{p: work.Pipeline})
 		river.AddWorker(w, &reconcileWorker{store: store, p: work.Pipeline})
+		river.AddWorker(w, &reattestWorker{p: work.Pipeline})
 		queues[queueItems], queues[queueFeeds] = river.QueueConfig{MaxWorkers: 4}, river.QueueConfig{MaxWorkers: 1}
 		periodic = append(periodic,
 			river.NewPeriodicJob(every("0 */6 * * *"), func() (river.JobArgs, *river.InsertOpts) { return MirrorFeeds{}, nil }, nil),
 			// The first time, and after the builder was down.
 			river.NewPeriodicJob(river.PeriodicInterval(time.Hour), func() (river.JobArgs, *river.InsertOpts) { return MirrorFeeds{IfDue: true}, nil }, &river.PeriodicJobOpts{RunOnStart: true}),
 			river.NewPeriodicJob(every("30 5 * * *"), func() (river.JobArgs, *river.InsertOpts) { return Reconcile{}, nil }, nil),
+			// Hourly: an accepted risk that ends today stops counting at midnight.
+			river.NewPeriodicJob(river.PeriodicInterval(time.Hour), func() (river.JobArgs, *river.InsertOpts) { return Reattest{}, nil }, &river.PeriodicJobOpts{RunOnStart: true}),
 			river.NewPeriodicJob(every("0 8 * * *"), func() (river.JobArgs, *river.InsertOpts) { return Remind{}, nil }, nil),
 			river.NewPeriodicJob(every("0 7 * * *"), func() (river.JobArgs, *river.InsertOpts) { return CleanCache{}, nil }, nil))
 	}

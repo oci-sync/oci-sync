@@ -5,7 +5,9 @@ Helm charts from outside into the registry you already run, whether Harbor, Zot,
 Distribution, GitLab, Quay, ECR, ACR or Google Artifact Registry, without replacing it
 and without migrating anything. Nothing gets there unless it was scanned completely, every Critical and
 High finding was accepted by a risk manager, and it was signed with your key
-([signing can be turned off](#without-signing)). The digest stays what it is upstream.
+([signing can be turned off](#without-signing)). Each image carries a
+[signed attestation](#admission-attestations) of that decision, which clusters can
+require. The digest stays what it is upstream.
 
 ```
 upstream registries ──pull──▶ builder: scan ▶ gate ▶ sign ──push──▶ registry.internal
@@ -180,7 +182,8 @@ there that looks the same. Clusters that require our signature refuse unsigned i
 take [that policy](#cluster-admission) away first. The push history marks them *Unsigned*.
 
 Signatures that exist stay, but nothing is signed again while signing is off, not even
-after a rotation. Once it is on again, what was pushed unsigned goes through the gate
+after a rotation. No [attestation](#admission-attestations) is issued or renewed either, so
+the ones that exist expire. Once it is on again, what was pushed unsigned goes through the gate
 and is signed at the next run of a rule that still selects it.
 
 ### HSM (PKCS#11)
@@ -265,6 +268,8 @@ The chart sets what it knows from its values. Everything else goes to `api.env` 
 | `OCISYNC_SIGN_VAULT_ADDR`, `OCISYNC_SIGN_VAULT_TOKEN_PATH`, `OCISYNC_SIGN_VAULT_CA_FILE` | | The token is read again for every signature |
 | `OCISYNC_SIGN_AWS_KMS`, `OCISYNC_SIGN_AZURE` | | `true`. They use the pod's workload identity |
 | `OCISYNC_SIGN_PKCS11_SOCKET` | | The sidecar's socket |
+| `OCISYNC_ATTESTATION_FORMATS` | `notation` | How [admission attestations](#admission-attestations) are signed: `notation`, `cosign` or `notation,cosign`. cosign needs an ECDSA P-256 key |
+| `OCISYNC_ATTESTATION_DAYS` | `30` | The longest an attestation is valid, 1 to 90. A revocation reaches clusters within this time |
 | `OCISYNC_SMTP_HOST`, `OCISYNC_SMTP_PORT`, `OCISYNC_SMTP_TLS`, `OCISYNC_SMTP_FROM` | `587`, `starttls` | Empty host: no mail. TLS is `starttls` or `implicit`, never off |
 | `OCISYNC_SMTP_USER`, `OCISYNC_SMTP_PASSWORD`, `OCISYNC_SMTP_CA_FILE` | | |
 | `OCISYNC_WEBHOOKS_DIRECT`, `OCISYNC_WEBHOOKS_PRIVATE` | | `true` skips the proxy, and then allows private addresses |
@@ -334,6 +339,7 @@ network needs no way out.
    clusters trust both keys. With the same CA and subject, nothing changes there.
 4. Activate it. The old key becomes *verify only*, and everything in the internal
    registry is signed again in the background. The old signature is verified first.
+   Admission attestations are issued again with the new key.
 5. When the old key shows 0 pending (`ocisync_resign_pending`), delete it in OCI Sync, and
    export and apply the policy once more. Then retire it in the key service.
 
@@ -423,6 +429,66 @@ OCI Sync signs, unless [that is off](#without-signing); the cluster has to check
 [only-internal-registry.yaml](examples/cluster/only-internal-registry.yaml) as well: a
 policy about signatures says nothing about images from elsewhere. Change
 `registry.internal` in it to your registry.
+
+### Admission attestations
+
+A signature says that OCI Sync pushed an image. An attestation says why: every image that
+passes the gate gets a signed [in-toto statement](https://github.com/in-toto/attestation)
+of the decision, attached to it as a referrer before its tag is moved. Its predicate,
+`https://github.com/oci-sync/oci-sync/attestation/admission/v1`, is defined by
+[a JSON schema](docs/attestation/admission-v1.schema.json): the project, the sync rule
+and its version, the upstream image and its original digest, the version of the risk and
+trust policies, each gate with its result and reason, the digests of the SBOMs and scan
+reports, and each accepted risk with its justification, requester, approvers and expiry.
+
+It is signed with the active signing key, in the formats of `OCISYNC_ATTESTATION_FORMATS`:
+
+* **notation**: the statement is a referrer of type
+  `application/vnd.oci-sync.admission.v1+json`, and has a Notation signature that
+  expires with it.
+* **cosign**: a Sigstore bundle, attached as cosign v3 attaches one, with a DSSE
+  signature by the same key. There is no transparency log: the key is yours.
+
+**Attestations are short-lived.** Each is valid until `validUntil`: at most
+`OCISYNC_ATTESTATION_DAYS`, and never past the last day of an accepted risk it relies on.
+OCI Sync issues a new one three days before (a tenth of the lifetime, if shorter), and
+whenever the decision changes: an accepted risk expired, was revoked or renewed, or the
+key was rotated. The new one names the old one in `supersedes`, and says
+`"admitted": false` when the image no longer passes. Nothing is deleted, and an image
+pushed before keeps its tag: the old attestation stops verifying when it expires.
+
+What that means in a cluster:
+
+* An accepted risk that expires stops counting at the end of its day, exactly: so does
+  the attestation.
+* A revoked risk (a risk manager rejects a validated entry) reaches a cluster that
+  checks Notation attestations once the previous attestation expires, that is within
+  `OCISYNC_ATTESTATION_DAYS`. Kyverno checks the first attestation that verifies, not
+  the newest. With cosign, Kyverno picks the newest by its `timestamp`.
+* Kyverno refuses to verify an image with more than 50 attestations of one type, and a
+  renewal adds one. With 30 days, an image that never changes gets there after about four
+  years; with 7, after one. Shorter is faster to revoke, and reaches that limit sooner.
+
+Verify one by hand. For `notation`, the export for the `notation` command (Platform →
+Signing and trust → Export for the cluster) has the CA and a trust policy at the
+`strict` level, which checks expiry:
+
+```sh
+IMAGE=registry.internal/team/up/library/nginx
+DIGEST=$(oras resolve $IMAGE:1.29)
+# its attestations; the one in use is the newest
+oras discover --artifact-type application/vnd.oci-sync.admission.v1+json $IMAGE@$DIGEST
+notation verify $IMAGE@sha256:<attestation digest>
+
+# cosign: the public key of the signing certificate (the first of the chain), no log
+openssl x509 -in signing-cert.pem -noout -pubkey > oci-sync.pub
+cosign verify-attestation --key oci-sync.pub --insecure-ignore-tlog=true \
+  --type https://github.com/oci-sync/oci-sync/attestation/admission/v1 $IMAGE@$DIGEST
+```
+
+[deploy/verify/kyverno/verify-admitted-images.yaml](deploy/verify/kyverno/verify-admitted-images.yaml)
+makes a cluster require one for every image from `registry.internal/*`: put your CA in
+it.
 
 ## Monitoring
 

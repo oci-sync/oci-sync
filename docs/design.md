@@ -97,6 +97,7 @@ flowchart TD
 | D14 | Outbound connections refuse link-local and metadata addresses. Private ranges need an explicit admin flag | Registry URLs, redirects and auth realms are SSRF vectors. |
 | D15 | Dependencies pinned by `go.sum`; images pinned by digest | See below. |
 | D16 | OCI Sync sits **in front of** the internal registry, whatever it is. Every registry operation goes through regclient and the OCI Distribution API. A product's own API (Harbor's, for example) may only ever be an option, behind an interface, never required | No migration, and no lock-in to one registry. None is used today. |
+| D17 | Admission attestations are **short-lived**: each expires after `OCISYNC_ATTESTATION_DAYS` (30) or at the end of the earliest accepted risk's last day, whichever is first, and is re-issued before that. A new one supersedes the old on record; nothing is deleted from the registry | Decided on 2026-12-11 (US-03). Kyverno checks one attestation per type and cannot tell which is newest among Notation signatures. An old one must therefore stop verifying by itself, and only its expiry does that. Cost: a revoked risk reaches clusters when the attestation that relied on it expires, and referrers grow with each renewal. |
 
 **D15, Trivy.** Trivy had a supply-chain compromise in March 2026
 (GHSA-69fq-xp46-6x23, GO-2026-4919). The affected Go module range is
@@ -379,6 +380,35 @@ Deployment (phase 8):
 101. Usernames with characters that mean something in an LDAP filter are refused,
     although they are escaped: GLAuth 2.4 undoes the escaping.
 102. docker-compose is for development. Every container can read its secrets.
+103. US-03: every image OCI Sync admits gets an in-toto Statement v1 of predicate
+    type `https://github.com/oci-sync/oci-sync/attestation/admission/v1`, whose
+    schema is `docs/attestation/admission-v1.schema.json`. It is attached as a
+    referrer before the tag, like the signature (D8). It is signed with
+    Notation, as a DSSE envelope in a Sigstore bundle (cosign), or both. The
+    company key is the platform's active signing key, wherever it is kept.
+104. With signing turned off (85a), nothing is attested. Attestations already
+    issued are not renewed and expire, so a cluster that requires one stops
+    admitting those images.
+105. cosign verifies a key's signature as ECDSA P-256 with SHA-256, and RSA
+    only as PKCS#1 v1.5, while OCI Sync signs with RSA-PSS. With the cosign
+    format on, the builder refuses any active key but ECDSA P-256.
+106. "Applied policy version" is a digest: SHA-256 of the project's effective
+    risk policy and of the trust policies that applied, both included. Rule
+    versions are numbers. "Approver" is a list: a KEV entry needs two.
+107. Re-issuing decides again on the findings recorded at admission, with the
+    accepted risks as they are now. A rescan that finds more does not change an
+    attestation; it blocks the next push, as before.
+108. A risk that expires or is revoked makes the next attestation say
+    `admitted: false`, signed and superseding the previous one. That one is not
+    renewed. It is admitted again only by a new acceptance.
+109. A re-issue is checked hourly, after a risk decision, and after a key
+    rotation. It is due when an accepted risk ends or changes, when the key
+    changed, and in the last tenth of the lifetime (from 1 to 72 hours).
+110. Kyverno 1.17 to 1.20 fails a Notation attestation check when an image has
+    more than 50 referrers of that type. At 30 days that is years of renewals;
+    at 1 day, about seven weeks. Kyverno tries Notation referrers in the
+    registry's order and keeps the first that verifies, so a superseded one
+    that has not expired may still be the one it reads.
 
 ## 5. Data model
 
@@ -391,7 +421,7 @@ Deployment (phase 8):
 | Artifacts | `images`, `image_manifests`, `sboms`, `scans`, `sync_item_images` |
 | Vuln data | `vuln_feeds`, `cve_enrichment` |
 | Risk | `risk_entries`, `risk_assessments` and `risk_decisions` (append-only), `risk_reminders`, `notification_settings`, `notifications` |
-| Trust | `signing_keys`, `signing_tests`, `trust_policies`, `trust_tests`, `pushed_tags`, `signatures`, `push_history` (append-only) |
+| Trust | `signing_keys`, `signing_tests`, `trust_policies`, `trust_tests`, `pushed_tags`, `signatures`, `push_history` (append-only), `attestations` (append-only: marked as superseded once, never deleted) |
 | Cache | `cache_images`, `cache_blobs`, `cache_image_blobs`, `cache_stats` |
 | Interface | `builder_endpoints` |
 | Audit | `audit_log`: append-only, before/after JSONB. The app role has no UPDATE or DELETE grant |
@@ -410,6 +440,7 @@ oci-sync/
 ├── api/openapi.yaml          source of truth for server + TS client
 ├── internal/
 │   ├── config/  telemetry/   env config; slog, metrics, health
+│   ├── version/              set at build time; named in attestations
 │   ├── db/                   migrations/, queries/, sqlc output
 │   ├── auth/                 LDAP, break-glass, sessions, tokens
 │   ├── authz/                role matrix; deny by default
@@ -430,7 +461,8 @@ oci-sync/
 │   ├── maven/                loopback proxy
 │   ├── gate/                 pure decision function
 │   ├── risk/                 assessment, matrix, workflow, inbox, export
-│   ├── signing/              Notation signers, key services, exports
+│   ├── signing/              Notation signers, DSSE, key services, exports
+│   ├── attest/               admission attestations: statement, expiry, renewal
 │   ├── trust/                offline cosign and Notation verification
 │   ├── firewall/             allowlist generator
 │   ├── notify/               email, webhook, reminders
@@ -441,12 +473,12 @@ oci-sync/
 │   └── compose/              PostgreSQL, Zot x2, OpenBao, GLAuth, mail
 ├── examples/                 sync rules, trust and risk policies, Kyverno
 ├── test/e2e/                 testcontainers suite
-├── docs/
+├── docs/                     design; attestation/ holds the predicate's schema
 ├── Dockerfile  Makefile  sqlc.yaml  go.mod
 └── README.md
 ```
 
-`gate`, `rules`, `risk`, `policy`, `authz` and `scan/merge` are pure: no I/O,
+`gate`, `rules`, `risk`, `policy`, `authz`, `attest` and `scan/merge` are pure: no I/O,
 table-driven tests. They hold the decisions that must not be wrong.
 
 ## 7. Phases

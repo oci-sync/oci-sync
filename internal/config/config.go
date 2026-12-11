@@ -46,6 +46,9 @@ type Sign struct {
 	VaultCA                   []byte
 	AWS, Azure                bool
 	PKCS11Socket              string
+	// Attestation formats (notation, cosign) and the most days one is valid.
+	AttestNotation, AttestCosign bool
+	AttestDays                   int64
 }
 
 // Scan is the builder's pipeline configuration.
@@ -214,6 +217,23 @@ func Load(role string) (*Config, error) {
 			AWS: g("SIGN_AWS_KMS", "") == "true", Azure: g("SIGN_AZURE", "") == "true", PKCS11Socket: g("SIGN_PKCS11_SOCKET", "")}
 		if (c.Sign.VaultAddr == "") != (c.Sign.VaultTokenFile == "") || c.Sign.VaultAddr != "" && !strings.HasPrefix(c.Sign.VaultAddr, "https://") {
 			errs = append(errs, errors.New("OCISYNC_SIGN_VAULT_ADDR must be https, and needs OCISYNC_SIGN_VAULT_TOKEN_PATH"))
+		}
+		for _, f := range list(g("ATTESTATION_FORMATS", "notation")) {
+			switch f {
+			case "notation":
+				c.Sign.AttestNotation = true
+			case "cosign":
+				c.Sign.AttestCosign = true
+			default:
+				errs = append(errs, errors.New("OCISYNC_ATTESTATION_FORMATS lists notation, cosign or both"))
+			}
+		}
+		if !c.Sign.AttestNotation && !c.Sign.AttestCosign {
+			errs = append(errs, errors.New("OCISYNC_ATTESTATION_FORMATS needs notation, cosign or both: every admission is attested"))
+		}
+		// Kyverno verifies at most 50 attestations of an image, and each renewal adds one.
+		if c.Sign.AttestDays = size("ATTESTATION_DAYS", "30"); c.Sign.AttestDays < 1 || c.Sign.AttestDays > 90 {
+			errs = append(errs, errors.New("OCISYNC_ATTESTATION_DAYS must be from 1 to 90"))
 		}
 		if c.Scan.Timeout, err = time.ParseDuration(g("SCAN_TIMEOUT", "20m")); err != nil || c.Scan.Timeout < time.Minute {
 			errs = append(errs, errors.New("OCISYNC_SCAN_TIMEOUT must be a duration of at least 1m"))

@@ -63,6 +63,7 @@ signing:
   awsKms: true
   azure: true
   pkcs11: {enabled: true, image: "r/p11@sha256:b", module: /hsm/lib.so, pinSecret: pin, extraVolumes: [{name: hsm, emptyDir: {}}], extraVolumeMounts: [{name: hsm, mountPath: /hsm, readOnly: true}]}
+  attestations: {formats: [notation, cosign], days: 7}
 smtp: {host: smtp.corp.example, from: oci-sync@corp.example, user: u}
 podMonitor: {enabled: true, labels: {release: prometheus}}
 prometheusRule: {enabled: true, labels: {release: prometheus}}
@@ -286,7 +287,8 @@ func TestEnvironment(t *testing.T) {
 			t.Errorf("%s: %q", k, got)
 		}
 	}
-	for k, v := range map[string]string{"OCISYNC_SMTP_PORT": "587", "OCISYNC_MAX_IMAGE_GB": "40", "OCISYNC_WEBHOOKS_DIRECT": "true", "OCISYNC_SIGN_AWS_KMS": "true", "OCISYNC_SIGN_PKCS11_SOCKET": "/run/oci-sync-p11/p11.sock", "OCISYNC_REGISTRY_CA_FILE": "/etc/oci-sync/ca/r.pem"} {
+	for k, v := range map[string]string{"OCISYNC_SMTP_PORT": "587", "OCISYNC_MAX_IMAGE_GB": "40", "OCISYNC_WEBHOOKS_DIRECT": "true", "OCISYNC_SIGN_AWS_KMS": "true", "OCISYNC_SIGN_PKCS11_SOCKET": "/run/oci-sync-p11/p11.sock", "OCISYNC_REGISTRY_CA_FILE": "/etc/oci-sync/ca/r.pem",
+		"OCISYNC_ATTESTATION_FORMATS": "notation,cosign", "OCISYNC_ATTESTATION_DAYS": "7"} {
 		if got := env(r.bld.Spec.Template)[k]; got != v {
 			t.Errorf("%s: %q", k, got)
 		}
@@ -448,6 +450,9 @@ func TestRefusedValues(t *testing.T) {
 		"ingress without tls":   base + "api: {ingress: {enabled: true}}",
 		"pkcs11 without image":  base + "signing: {pkcs11: {enabled: true, module: /m, pinSecret: p}}",
 		"pkcs11 without pin":    base + "signing: {pkcs11: {enabled: true, module: /m, image: i}}",
+		"no attestation format": base + "signing: {attestations: {formats: []}}",
+		"attestation format":    base + "signing: {attestations: {formats: [sigstore]}}",
+		"attestation days":      base + "signing: {attestations: {days: 365}}",
 		"smtp without sender":   base + "smtp: {host: s}",
 		"role":                  base + "migrate: {appRole: 'x; DROP'}",
 		"empty peer":            strings.Replace(base, "{ipBlock: {cidr: 10.0.1.5/32}}", "{}", 1),

@@ -22,11 +22,13 @@ RUN go mod download && go mod verify
 # --- oci-sync: one static binary
 FROM modules AS build
 ARG TARGETOS TARGETARCH
+# What attestations say issued them; a release sets it.
+ARG VERSION=dev
 COPY api/ api/
 COPY cmd/ cmd/
 COPY internal/ internal/
 COPY --from=web /src/internal/ui/dist/ internal/ui/dist/
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -buildvcs=false -ldflags='-s -w' -o /out/oci-sync ./cmd/oci-sync
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -buildvcs=false -ldflags="-s -w -X ocisync/internal/version.Version=$VERSION" -o /out/oci-sync ./cmd/oci-sync
 
 # --- oci-sync-p11 loads a vendor's library, so it needs cgo and a C library. It is
 # built for the platform that builds it.

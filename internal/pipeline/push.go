@@ -21,12 +21,12 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/regclient/regclient/types/mediatype"
 
+	"ocisync/internal/attest"
 	"ocisync/internal/db"
 	"ocisync/internal/db/gen"
 	"ocisync/internal/gate"
 	"ocisync/internal/registry"
 	"ocisync/internal/scan"
-	"ocisync/internal/signing"
 	"ocisync/internal/target"
 	"ocisync/internal/trust"
 )
@@ -63,6 +63,15 @@ type plan struct {
 	repackaged bool
 	sign       bool           // what the platform setting was
 	key        gen.SigningKey // set only if sign
+	slug       string
+	trustNames []string                   // the trust policies in scope
+	imageRows  []gen.Image                // each platform image, in the order of images
+	evidence   map[string]attest.Evidence // what was attached to each, by its digest
+}
+
+// addImage adds a platform image that was scanned.
+func (pl *plan) addImage(row gen.Image) {
+	pl.images, pl.imageRows = append(pl.images, row.ID), append(pl.imageRows, row)
 }
 
 // maxTag is what the distribution spec allows.
@@ -90,7 +99,7 @@ func (p *Pipeline) plan(ctx context.Context, r gen.Rule, reg gen.Registry, item 
 	if err := registry.ValidRepository(reg.Type, reg.Url, item.Repository); err != nil {
 		return nil, refused{"failed", err.Error()}
 	}
-	pl := &plan{rule: r, reg: reg, item: item, reasons: snapReasons, sign: set.SignImages, key: key, dest: registry.Destination(proj.Slug, reg.Alias, reg.Url, item.Repository)}
+	pl := &plan{rule: r, reg: reg, item: item, reasons: snapReasons, sign: set.SignImages, key: key, slug: proj.Slug, dest: registry.Destination(proj.Slug, reg.Alias, reg.Url, item.Repository)}
 	if _, err := p.Target.Repo(ctx, pl.dest); err != nil {
 		return nil, refused{"failed", "the name cannot be used as a path in the internal registry"}
 	}
@@ -154,6 +163,9 @@ func (p *Pipeline) current(ctx context.Context, pl *plan) (bool, error) {
 			if ok, err := p.signed(ctx, repo, pl, e.desc); err != nil || !ok {
 				return false, err
 			}
+			if ok, err := p.attested(ctx, repo, pl, e.desc); err != nil || !ok {
+				return false, err
+			}
 		}
 		have, err := repo.Digest(ctx, e.tag)
 		if err != nil || have != e.desc.Digest.String() {
@@ -198,10 +210,12 @@ func (p *Pipeline) publish(ctx context.Context, pl *plan, upload func(context.Co
 		return Outcome{}, err
 	}
 	sign := func(context.Context, *gen.Queries, ocispec.Descriptor) (string, error) { return "", nil }
+	var k *keyring
 	if pl.sign {
-		if sign, err = p.signer(repo, pl); err != nil {
+		if k, err = p.keyring(pl.key); err != nil {
 			return Outcome{}, err
 		}
+		sign = p.signer(repo, pl, k)
 	}
 	if err := upload(ctx, repo); errors.Is(err, target.ErrDocker) {
 		return Outcome{}, refused{"failed", err.Error()}
@@ -227,7 +241,8 @@ func (p *Pipeline) publish(ctx context.Context, pl *plan, upload func(context.Co
 				return Wait{time.Second, "the signing key was rotated"}
 			}
 		}
-		if err := p.again(ctx, q, pl); err != nil {
+		j, err := p.again(ctx, q, pl)
+		if err != nil {
 			return err
 		}
 		for _, e := range pl.entries {
@@ -237,6 +252,15 @@ func (p *Pipeline) publish(ctx context.Context, pl *plan, upload func(context.Co
 			}
 			if id != "" {
 				sigs = append(sigs, id)
+			}
+		}
+		// Signed proof of the decision, before anything gets a tag. Not while
+		// signing is off: an unsigned claim proves nothing.
+		if k != nil && p.Attest.on() {
+			for _, e := range pl.entries {
+				if err := p.admit(ctx, q, repo, k, pl, e, j); err != nil {
+					return err
+				}
 			}
 		}
 		for _, e := range pl.entries {
@@ -260,15 +284,8 @@ func (p *Pipeline) publish(ctx context.Context, pl *plan, upload func(context.Co
 
 // signer signs with the active key, unless the registry already has a signature
 // of it, and records it.
-func (p *Pipeline) signer(repo *target.Repo, pl *plan) (func(context.Context, *gen.Queries, ocispec.Descriptor) (string, error), error) {
-	chain, err := signing.ParseChain(pl.key.Chain, time.Now())
-	if err != nil {
-		return nil, refused{"failed", "the active signing key cannot sign: " + err.Error()}
-	}
-	signer, err := p.Signers.Signer(signing.Key{Source: pl.key.Source, Ref: pl.key.Ref, Chain: chain})
-	if err != nil {
-		return nil, err
-	}
+func (p *Pipeline) signer(repo *target.Repo, pl *plan, k *keyring) func(context.Context, *gen.Queries, ocispec.Descriptor) (string, error) {
+	chain, signer := k.chain, k.notation
 	return func(ctx context.Context, q *gen.Queries, d ocispec.Descriptor) (string, error) {
 		sig, err := q.SignatureOf(ctx, gen.SignatureOfParams{Destination: pl.dest, Digest: d.Digest.String(), KeyID: pl.key.ID})
 		id := sig.Signature
@@ -287,48 +304,51 @@ func (p *Pipeline) signer(repo *target.Repo, pl *plan) (func(context.Context, *g
 		}
 		return id, q.SaveSignature(ctx, gen.SaveSignatureParams{Destination: pl.dest, Digest: d.Digest.String(), KeyID: pl.key.ID,
 			MediaType: d.MediaType, Size: d.Size, Signature: id})
-	}, nil
+	}
 }
 
 // again decides once more, on what is true now: the newest scans, the current
-// policy, risks and trust policies, and whether the project may still use the registry.
-func (p *Pipeline) again(ctx context.Context, q *gen.Queries, pl *plan) error {
+// policy, risks and trust policies, and whether the project may still use the
+// registry. It returns what it saw.
+func (p *Pipeline) again(ctx context.Context, q *gen.Queries, pl *plan) (judgement, error) {
+	j := judgement{found: map[uuid.UUID][]scan.Finding{}}
 	if _, err := q.ShareRegistry(ctx, gen.ShareRegistryParams{ProjectID: pl.rule.ProjectID, ID: pl.reg.ID}); db.IsNotFound(err) {
-		return refused{"failed", "the registry is disabled, or this project no longer allows it"}
+		return j, refused{"failed", "the registry is disabled, or this project no longer allows it"}
 	} else if err != nil {
-		return err
+		return j, err
 	}
 	rows, err := q.ShareTrustPolicies(ctx)
 	if err != nil {
-		return err
+		return j, err
 	}
 	if _, hash, err := inScope(rows, pl.reg, pl.item.Repository); err != nil {
-		return err
+		return j, err
 	} else if hash != pl.trust {
-		return Wait{time.Second, "the trust policies changed"}
+		return j, Wait{time.Second, "the trust policies changed"}
 	}
 	if err := q.ShareRisks(ctx, gen.ShareRisksParams{ProjectID: pl.rule.ProjectID, RegistryID: pl.reg.ID, Repository: pl.item.Repository}); err != nil {
-		return err
+		return j, err
 	}
 	scans, err := q.ScansOfImages(ctx, pl.images)
 	if err != nil {
-		return err
+		return j, err
 	}
 	if len(scans) != len(pl.images) {
-		return refused{"incomplete", "a platform was not scanned"}
+		return j, refused{"incomplete", "a platform was not scanned"}
 	}
 	var in gate.Input
 	for _, s := range scans {
 		g := gate.Platform{Scanned: true, Reasons: append(slices.Clone(s.Reasons), pl.reasons...), Unscannable: countJSON(s.Unscannable)}
 		if err := json.Unmarshal(s.Findings, &g.Findings); err != nil {
-			return err
+			return j, err
 		}
 		in.Platforms = append(in.Platforms, g)
+		j.found[s.ID] = g.Findings
 	}
-	if err := p.accept(ctx, q, pl.rule, pl.item.Repository, &in); err != nil {
-		return err
+	if j.acc, err = p.accept(ctx, q, pl.rule.ProjectID, pl.reg.ID, pl.item.Repository, &in); err != nil {
+		return j, err
 	}
-	return verdict(gate.Decide(in))
+	return j, verdict(gate.Decide(in))
 }
 
 // verdict turns a decision that is not a pass into an outcome.
@@ -647,7 +667,9 @@ type reportFinding struct {
 
 // attach stores the SBOMs and the scan report next to a platform image.
 func (p *Pipeline) attach(ctx context.Context, repo *target.Repo, pl *plan, img gen.Image, subject ocispec.Descriptor) error {
-	for format, kind := range map[string]string{"spdx": "application/spdx+json", "cyclonedx": "application/vnd.cyclonedx+json"} {
+	ev := attest.Evidence{Platform: img.Platform, Digest: img.Digest, SBOMs: []attest.Ref{}}
+	for _, f := range [][2]string{{"cyclonedx", "application/vnd.cyclonedx+json"}, {"spdx", "application/spdx+json"}} {
+		format, kind := f[0], f[1]
 		raw, err := p.Store.SBOM(ctx, gen.SBOMParams{ImageID: img.ID, Format: format})
 		if db.IsNotFound(err) {
 			continue // charts have none
@@ -658,9 +680,11 @@ func (p *Pipeline) attach(ctx context.Context, repo *target.Repo, pl *plan, img 
 		if err != nil {
 			return err
 		}
-		if _, err := repo.Attach(ctx, subject, kind, b, nil); err != nil {
+		d, err := repo.Attach(ctx, subject, kind, b, nil)
+		if err != nil {
 			return err
 		}
+		ev.SBOMs = append(ev.SBOMs, attest.Ref{MediaType: kind, Digest: d.Digest.String()})
 	}
 	if img.ScanID == nil {
 		return errors.New("the image was not scanned")
@@ -670,7 +694,7 @@ func (p *Pipeline) attach(ctx context.Context, repo *target.Repo, pl *plan, img 
 		return err
 	}
 	var in gate.Input
-	if err := p.accept(ctx, p.Store.Queries, pl.rule, pl.item.Repository, &in); err != nil {
+	if _, err := p.accept(ctx, p.Store.Queries, pl.rule.ProjectID, pl.reg.ID, pl.item.Repository, &in); err != nil {
 		return err
 	}
 	rep := report{Image: pl.reg.Alias + "/" + img.Repository, Digest: img.Digest, Platform: img.Platform, Scanned: sc.CreatedAt.UTC(), Feeds: sc.Feeds, Findings: []reportFinding{}}
@@ -685,8 +709,16 @@ func (p *Pipeline) attach(ctx context.Context, repo *target.Repo, pl *plan, img 
 	if err != nil {
 		return err
 	}
-	_, err = repo.Attach(ctx, subject, ReportType, raw, map[string]string{ocispec.AnnotationCreated: rep.Scanned.Format(time.RFC3339)})
-	return err
+	d, err := repo.Attach(ctx, subject, ReportType, raw, map[string]string{ocispec.AnnotationCreated: rep.Scanned.Format(time.RFC3339)})
+	if err != nil {
+		return err
+	}
+	ev.ScanReport = &attest.Ref{MediaType: ReportType, Digest: d.Digest.String()}
+	if pl.evidence == nil {
+		pl.evidence = map[string]attest.Evidence{}
+	}
+	pl.evidence[img.Digest] = ev
+	return nil
 }
 
 // --- images

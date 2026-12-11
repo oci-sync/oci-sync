@@ -13,6 +13,8 @@ on:
       - internal/target/**
       - internal/registry/**
       - internal/pipeline/**
+      - internal/attest/**
+      - internal/signing/**
       - test/registries/**
       - go.mod
       - go.sum
@@ -36,11 +38,22 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      # Attestations are checked with the commands clusters and the README use.
+      - name: notation and cosign
+        env:
+          GOTOOLCHAIN: local
+          CGO_ENABLED: "0"
+        run: |
+          go install github.com/notaryproject/notation/cmd/notation@v1.3.2
+          go install github.com/sigstore/cosign/v3/cmd/cosign@v3.1.6
+
       - name: Unit tests of the push path
         env:
           GOTOOLCHAIN: local
           CGO_ENABLED: "0"
-        run: go test -count=1 ./internal/target ./internal/registry
+        run: |
+          export OCISYNC_TEST_NOTATION="$(go env GOPATH)/bin/notation" OCISYNC_TEST_COSIGN="$(go env GOPATH)/bin/cosign"
+          go test -count=1 ./internal/target ./internal/registry ./internal/attest
 
       - name: Zot and Distribution, in compose
         env:

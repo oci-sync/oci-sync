@@ -50,6 +50,8 @@ type Pipeline struct {
 	// Target is where images go, Signers what vouches for them.
 	Target  *target.Registry
 	Signers *signing.Signers
+	// Attest says how each admission is attested. The zero value attests nothing.
+	Attest Attestations
 }
 
 // Wait asks to try again later: a limit is reached.
@@ -154,7 +156,6 @@ func (p *Pipeline) process(ctx context.Context, run uuid.UUID, repository, tag s
 
 	var in gate.Input
 	var kept []*held
-	ids := []uuid.UUID{}
 	passed := false
 	defer func() {
 		for _, h := range kept {
@@ -193,9 +194,8 @@ func (p *Pipeline) process(ctx context.Context, run uuid.UUID, repository, tag s
 			return Outcome{}, err
 		}
 		rows[c.digest] = row
-		ids = append(ids, row.ID)
 	}
-	if err := p.accept(ctx, p.Store.Queries, r, repository, &in); err != nil {
+	if _, err := p.accept(ctx, p.Store.Queries, r.ProjectID, r.RegistryID, repository, &in); err != nil {
 		return Outcome{}, err
 	}
 	d := gate.Decide(in)
@@ -211,7 +211,9 @@ func (p *Pipeline) process(ctx context.Context, run uuid.UUID, repository, tag s
 	if err != nil {
 		return Outcome{}, err
 	}
-	plan.images = ids
+	for _, c := range children {
+		plan.addImage(rows[c.digest])
+	}
 	if err := src.entries(plan, children, raws, root, rootKind, len(filter.Architectures) > 0); err != nil {
 		return Outcome{}, err
 	}
@@ -223,7 +225,7 @@ func (p *Pipeline) process(ctx context.Context, run uuid.UUID, repository, tag s
 	if err != nil {
 		return Outcome{}, err
 	}
-	plan.trust = hash
+	plan.trust, plan.trustNames = hash, slices.Sorted(maps.Keys(policies))
 	if ok, err := p.current(ctx, plan); err != nil {
 		return Outcome{}, err
 	} else if ok {
@@ -262,28 +264,44 @@ func (p *Pipeline) process(ctx context.Context, run uuid.UUID, repository, tag s
 	return out, err
 }
 
+// acceptance is what the gate accepts in one repository: the project's policy,
+// and the risk entries that are validated, as they are now.
+type acceptance struct {
+	pol     policy.Policy
+	entries map[gate.Key]risk.Entry
+	now     time.Time
+}
+
+// covering is the entry that lets a finding through, if one does.
+func (a acceptance) covering(f scan.Finding) (uuid.UUID, bool) {
+	e, ok := a.entries[gate.KeyOf(f)]
+	if ok && e.Covers(f, a.pol, a.now) {
+		return e.ID, true
+	}
+	return uuid.Nil, false
+}
+
 // accept gives the gate this project's policy and accepted risks, as they are now.
-func (p *Pipeline) accept(ctx context.Context, q *gen.Queries, r gen.Rule, repository string, in *gate.Input) error {
-	pol, err := Policy(ctx, q, r.ProjectID)
+func (p *Pipeline) accept(ctx context.Context, q *gen.Queries, project, registry uuid.UUID, repository string, in *gate.Input) (acceptance, error) {
+	pol, err := Policy(ctx, q, project)
 	if err != nil {
-		return err
+		return acceptance{}, err
 	}
-	rows, err := q.RepositoryRisks(ctx, gen.RepositoryRisksParams{ProjectID: r.ProjectID, RegistryID: r.RegistryID, Repository: repository})
+	rows, err := q.RepositoryRisks(ctx, gen.RepositoryRisksParams{ProjectID: project, RegistryID: registry, Repository: repository})
 	if err != nil {
-		return err
+		return acceptance{}, err
 	}
-	entries := map[gate.Key]risk.Entry{}
+	a := acceptance{pol: pol, entries: map[gate.Key]risk.Entry{}, now: time.Now()}
 	for _, e := range rows {
-		entries[gate.Key{Vuln: e.Vuln, Family: e.Family, Package: e.Package, Version: e.Version}] = risk.Entry{ID: e.ID, State: e.State,
+		a.entries[gate.Key{Vuln: e.Vuln, Family: e.Family, Package: e.Package, Version: e.Version}] = risk.Entry{ID: e.ID, State: e.State,
 			Requester: e.RequestedBy, Expires: e.ExpiresOn, Severity: scan.Severity(e.Severity), Validators: e.ValidatorIds}
 	}
-	now := time.Now()
 	in.BlockUnscannable = pol.BlockUnscannable
 	in.Accepted = func(f scan.Finding) bool {
-		e, ok := entries[gate.KeyOf(f)]
-		return ok && e.Covers(f, pol, now)
+		_, ok := a.covering(f)
+		return ok
 	}
-	return nil
+	return a, nil
 }
 
 // Policy is what applies to a project: the stricter of its own and the platform's.

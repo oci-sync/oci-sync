@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -72,7 +73,7 @@ func (p *Pipeline) chart(ctx context.Context, s source, r gen.Rule, item gen.Syn
 	if err != nil {
 		return Outcome{}, err
 	}
-	plan.trust = hash
+	plan.trust, plan.trustNames = hash, slices.Sorted(maps.Keys(policies))
 	tag := item.Tag
 	if s.res.Helm() {
 		tag = chartTag(tag)
@@ -125,7 +126,7 @@ func (p *Pipeline) chart(ctx context.Context, s source, r gen.Rule, item gen.Syn
 	if err != nil {
 		return Outcome{}, err
 	}
-	plan.images = append(plan.images, row.ID)
+	plan.addImage(row)
 	return p.publish(ctx, plan, func(ctx context.Context, repo *target.Repo) error {
 		for dig, b := range a.blobs {
 			if err := repo.Blob(ctx, ocispec.Descriptor{MediaType: "application/octet-stream", Digest: digest.Digest(dig), Size: int64(len(b))}, open(b)); err != nil {

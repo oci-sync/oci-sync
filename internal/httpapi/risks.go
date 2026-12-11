@@ -410,6 +410,10 @@ func (s *server) decideRisk(ctx context.Context, project, id uuid.UUID, validate
 			if err := jobs.Post(ctx, s.Jobs, tx, q, pr, notify.RiskRejected, row.Vuln+" was rejected", describeEntry(row, a, p)+"\nComment: "+comment); err != nil {
 				return nil, err
 			}
+			// Rejecting a validated entry revokes it: what it let through is attested again.
+			if _, err := s.Jobs.InsertTx(ctx, tx, jobs.Reattest{}, nil); err != nil {
+				return nil, err
+			}
 			row.State = risk.Rejected
 			return &audit.Entry{Project: &project, Action: "risk.rejected", Target: row.Vuln, Before: before, After: auditEntry(row, a)}, nil
 		}
@@ -463,6 +467,10 @@ func (s *server) decideRisk(ctx context.Context, project, id uuid.UUID, validate
 				return nil, err
 			}
 			if err := s.requeue(ctx, tx, q, project, row.RegistryID, row.Repository, p, now); err != nil {
+				return nil, err
+			}
+			// A renewal changes what the attestations of pushed images rely on.
+			if _, err := s.Jobs.InsertTx(ctx, tx, jobs.Reattest{}, nil); err != nil {
 				return nil, err
 			}
 		}

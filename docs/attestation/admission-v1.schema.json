@@ -1,0 +1,176 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/oci-sync/oci-sync/attestation/admission/v1",
+  "title": "OCI Sync admission attestation, version 1",
+  "description": "An in-toto Statement v1 that OCI Sync signs for every image it admits into the internal registry, and whenever that decision changes. It is short-lived: it is valid until predicate.validUntil, and a new one, which names it in predicate.supersedes, replaces it before then. A new version of this predicate gets a new predicateType; fields are never removed from or changed in this one.",
+  "type": "object",
+  "required": ["_type", "subject", "predicateType", "predicate"],
+  "additionalProperties": false,
+  "properties": {
+    "_type": {"const": "https://in-toto.io/Statement/v1"},
+    "subject": {
+      "description": "The image in the internal registry: the manifest or index that the tag points at.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "digest"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {"description": "Registry host and repository, without a tag.", "type": "string", "minLength": 1},
+          "digest": {
+            "type": "object",
+            "required": ["sha256"],
+            "additionalProperties": false,
+            "properties": {"sha256": {"$ref": "#/$defs/hex64"}}
+          }
+        }
+      }
+    },
+    "predicateType": {"const": "https://github.com/oci-sync/oci-sync/attestation/admission/v1"},
+    "predicate": {
+      "type": "object",
+      "required": ["admitted", "image", "project", "rule", "source", "policy", "gates", "evidence", "acceptedRisks", "timestamp", "validUntil", "ociSync"],
+      "additionalProperties": false,
+      "properties": {
+        "admitted": {"description": "True exactly when every gate passed.", "type": "boolean"},
+        "image": {
+          "type": "object",
+          "required": ["repository", "tag", "mediaType"],
+          "additionalProperties": false,
+          "properties": {
+            "repository": {"description": "Path of the image in the internal registry.", "type": "string", "minLength": 1},
+            "tag": {"description": "The tag it was admitted under. Tags move; the subject's digest does not.", "type": "string", "minLength": 1},
+            "mediaType": {"type": "string", "minLength": 1}
+          }
+        },
+        "project": {
+          "type": "object",
+          "required": ["id", "slug"],
+          "additionalProperties": false,
+          "properties": {"id": {"$ref": "#/$defs/uuid"}, "slug": {"type": "string", "minLength": 1}}
+        },
+        "rule": {
+          "description": "The sync rule that selected the image, at the version in force then.",
+          "type": "object",
+          "required": ["id", "version"],
+          "additionalProperties": false,
+          "properties": {"id": {"$ref": "#/$defs/uuid"}, "version": {"type": "integer", "minimum": 1}}
+        },
+        "source": {
+          "description": "The upstream image.",
+          "type": "object",
+          "required": ["registry", "image", "tag", "digest"],
+          "additionalProperties": false,
+          "properties": {
+            "registry": {"description": "The source registry's alias in OCI Sync.", "type": "string", "minLength": 1},
+            "image": {"description": "Full upstream name, without a tag.", "type": "string", "minLength": 1},
+            "tag": {"type": "string", "minLength": 1},
+            "digest": {"description": "What the tag resolved to upstream: the original digest.", "$ref": "#/$defs/digest"},
+            "repackaged": {"description": "True for a chart whose dependencies OCI Sync vendored: the subject then differs from the original.", "type": "boolean"}
+          }
+        },
+        "policy": {
+          "description": "The rules the decision was made under.",
+          "type": "object",
+          "required": ["version", "risk", "trust"],
+          "additionalProperties": false,
+          "properties": {
+            "version": {"description": "Digest of the risk policy and the trust policies together. It changes whenever either does.", "$ref": "#/$defs/digest"},
+            "risk": {"description": "The project's effective risk policy: the stricter of its own and the platform's.", "type": "object"},
+            "trust": {
+              "type": "object",
+              "required": ["version", "policies"],
+              "additionalProperties": false,
+              "properties": {
+                "version": {"$ref": "#/$defs/digest"},
+                "policies": {"description": "Names of the upstream trust policies in scope.", "type": "array", "items": {"type": "string"}}
+              }
+            }
+          }
+        },
+        "gates": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["gate", "passed", "reason"],
+            "additionalProperties": false,
+            "properties": {
+              "gate": {"enum": ["scan", "vulnerabilities", "upstream-signature"]},
+              "passed": {"type": "boolean"},
+              "reason": {"type": "string"}
+            }
+          }
+        },
+        "evidence": {
+          "description": "What is attached to each platform image, by digest of the referrer manifest.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["platform", "digest", "sboms"],
+            "additionalProperties": false,
+            "properties": {
+              "platform": {"description": "os/architecture[/variant], or chart.", "type": "string", "minLength": 1},
+              "digest": {"$ref": "#/$defs/digest"},
+              "sboms": {"type": "array", "items": {"$ref": "#/$defs/ref"}},
+              "scanReport": {"$ref": "#/$defs/ref"}
+            }
+          }
+        },
+        "acceptedRisks": {
+          "description": "The validated risk acceptances that let a Critical or High finding through.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "cve", "family", "package", "version", "severity", "kev", "justification", "requester", "approvers", "expires"],
+            "additionalProperties": false,
+            "properties": {
+              "id": {"$ref": "#/$defs/uuid"},
+              "cve": {"description": "The vulnerability's identifier, usually a CVE.", "type": "string", "minLength": 1},
+              "family": {"description": "Package ecosystem, such as apk, deb or npm.", "type": "string"},
+              "package": {"type": "string", "minLength": 1},
+              "version": {"type": "string"},
+              "severity": {"enum": ["high", "critical"]},
+              "kev": {"description": "Known exploited when it was accepted.", "type": "boolean"},
+              "justification": {"type": "string", "minLength": 1},
+              "requester": {"type": "string", "minLength": 1},
+              "approvers": {"description": "The risk managers who validated it, in order. Two when the policy asks for a second one.", "type": "array", "minItems": 1, "items": {"type": "string"}},
+              "expires": {"description": "Last day it is valid, in UTC.", "type": "string", "format": "date"}
+            }
+          }
+        },
+        "timestamp": {"description": "When the decision was made.", "type": "string", "format": "date-time"},
+        "validUntil": {"description": "When this attestation stops counting. Notation signatures expire then too.", "type": "string", "format": "date-time"},
+        "supersedes": {
+          "description": "The attestation this one replaces.",
+          "type": "object",
+          "required": ["digest", "reason"],
+          "additionalProperties": false,
+          "properties": {
+            "digest": {"description": "sha256 of the statement it replaces, byte for byte as it was signed.", "$ref": "#/$defs/digest"},
+            "reason": {"type": "string", "minLength": 1}
+          }
+        },
+        "ociSync": {
+          "type": "object",
+          "required": ["version"],
+          "additionalProperties": false,
+          "properties": {"version": {"type": "string", "minLength": 1}}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "hex64": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "digest": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
+    "uuid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+    "ref": {
+      "type": "object",
+      "required": ["mediaType", "digest"],
+      "additionalProperties": false,
+      "properties": {"mediaType": {"type": "string", "minLength": 1}, "digest": {"$ref": "#/$defs/digest"}}
+    }
+  }
+}

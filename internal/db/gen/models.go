@@ -21,6 +21,29 @@ type ApiToken struct {
 	RevokedAt  *time.Time
 }
 
+type Attestation struct {
+	ID               uuid.UUID
+	ProjectID        uuid.UUID
+	RegistryID       uuid.UUID
+	Repository       string
+	Destination      string
+	Subject          string
+	Statement        []byte
+	StatementDigest  string
+	Admitted         bool
+	Risks            []uuid.UUID
+	Findings         []byte
+	KeyID            uuid.UUID
+	Manifest         string
+	Signature        string
+	Bundle           string
+	IssuedAt         time.Time
+	ValidUntil       time.Time
+	Supersedes       *uuid.UUID
+	SupersededAt     *time.Time
+	SupersededReason string
+}
+
 type AuditLog struct {
 	ID          int64
 	At          time.Time

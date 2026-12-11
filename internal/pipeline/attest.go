@@ -1,0 +1,435 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package pipeline
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/notaryproject/notation-go"
+	"github.com/opencontainers/go-digest"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+
+	"ocisync/internal/attest"
+	"ocisync/internal/db"
+	"ocisync/internal/db/gen"
+	"ocisync/internal/gate"
+	"ocisync/internal/registry"
+	"ocisync/internal/scan"
+	"ocisync/internal/signing"
+	"ocisync/internal/target"
+	"ocisync/internal/version"
+)
+
+// Attestations configures the signed proof of each admission (US-03).
+type Attestations struct {
+	// Formats to sign in: a Notation signature on the attestation's own
+	// referrer, a cosign bundle, or both.
+	Notation, Cosign bool
+	// Lifetime is how long an attestation is valid at most. Kyverno verifies at
+	// most 50 attestations of an image, and one is added each time it is renewed.
+	Lifetime time.Duration
+}
+
+func (a Attestations) on() bool { return (a.Notation || a.Cosign) && a.Lifetime > 0 }
+
+// keyring is the active key, ready to sign.
+type keyring struct {
+	key      gen.SigningKey
+	chain    []*x509.Certificate
+	signing  signing.Key
+	notation notation.Signer
+	hint     string // names the key in cosign bundles
+}
+
+func (p *Pipeline) keyring(key gen.SigningKey) (*keyring, error) {
+	chain, err := signing.ParseChain(key.Chain, time.Now())
+	if err != nil {
+		return nil, refused{"failed", "the active signing key cannot sign: " + err.Error()}
+	}
+	k := &keyring{key: key, chain: chain, signing: signing.Key{Source: key.Source, Ref: key.Ref, Chain: chain}}
+	if k.notation, err = p.Signers.Signer(k.signing); err != nil {
+		return nil, err
+	}
+	if p.Attest.on() && p.Attest.Cosign {
+		if err := signing.CosignKey(chain); err != nil {
+			return nil, refused{"failed", "attestations are configured to be signed for cosign, which needs an ECDSA P-256 signing key"}
+		}
+		if _, k.hint, err = signing.PublicKeyPEM(chain); err != nil {
+			return nil, err
+		}
+	}
+	return k, nil
+}
+
+// stored is a platform's findings that need an accepted risk, kept with its
+// attestation: deciding again needs no scan, which may be gone by then.
+type stored struct {
+	Image    uuid.UUID      `json:"image"`
+	Platform string         `json:"platform"`
+	Findings []scan.Finding `json:"findings"`
+}
+
+// judgement is what the gate saw when it said yes the last time.
+type judgement struct {
+	acc   acceptance
+	found map[uuid.UUID][]scan.Finding // by image
+}
+
+// needy keeps the findings the gate asks an accepted risk for.
+func needy(fs []scan.Finding) []scan.Finding {
+	out := []scan.Finding{}
+	for _, f := range fs {
+		if f.Severity != scan.Medium && f.Severity != scan.Low {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// attested reports whether an image has an attestation that admits it, is
+// signed with the active key in the formats configured now, is valid, and is
+// in the registry.
+func (p *Pipeline) attested(ctx context.Context, repo *target.Repo, pl *plan, d ocispec.Descriptor) (bool, error) {
+	if !p.Attest.on() {
+		return true, nil
+	}
+	a, err := p.Store.CurrentAttestation(ctx, gen.CurrentAttestationParams{Destination: pl.dest, Subject: d.Digest.String()})
+	if db.IsNotFound(err) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	if !a.Admitted || a.KeyID != pl.key.ID || !time.Now().Before(a.ValidUntil) || p.Attest.Notation != (a.Manifest != "") || p.Attest.Cosign != (a.Bundle != "") {
+		return false, nil
+	}
+	for _, m := range []string{a.Manifest, a.Signature, a.Bundle} {
+		if m == "" {
+			continue
+		}
+		if have, err := repo.Digest(ctx, m); err != nil || have != m {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// admit attests that a manifest that gets a tag passed every gate.
+func (p *Pipeline) admit(ctx context.Context, q *gen.Queries, repo *target.Repo, k *keyring, pl *plan, e entry, j judgement) error {
+	rows := slices.DeleteFunc(slices.Clone(pl.imageRows), func(r gen.Image) bool { return r.Digest != e.desc.Digest.String() })
+	if len(rows) == 0 {
+		rows = pl.imageRows // an index: all of its platforms
+	}
+	var plats []stored
+	evidence := []attest.Evidence{}
+	for _, r := range rows {
+		plats = append(plats, stored{r.ID, r.Platform, needy(j.found[r.ID])})
+		if ev, ok := pl.evidence[r.Digest]; ok {
+			evidence = append(evidence, ev)
+		}
+	}
+	conn, err := registry.Decode(pl.reg.Connection)
+	if err != nil {
+		return err
+	}
+	scanned := fmt.Sprintf("%d platform(s) scanned completely, with databases recent enough", len(rows))
+	if rows[0].Platform == "chart" {
+		scanned = "the chart was rendered and checked"
+	}
+	upstream := "no trust policy applies to it"
+	if pl.upstream != "" {
+		upstream = pl.upstream
+	}
+	pred := attest.Predicate{
+		Image:    attest.Image{Repository: pl.dest, Tag: e.tag, MediaType: e.desc.MediaType},
+		Project:  attest.Project{ID: pl.rule.ProjectID, Slug: pl.slug},
+		Rule:     attest.Rule{ID: pl.rule.ID, Version: pl.rule.Version},
+		Source:   attest.Source{Registry: pl.reg.Alias, Image: registry.Image(conn, pl.item.Repository), Tag: pl.item.Tag, Digest: pl.item.Digest, Repackaged: pl.repackaged},
+		Policy:   attest.Policy{Trust: attest.Trust{Version: "sha256:" + pl.trust, Policies: pl.trustNames}},
+		Gates:    []attest.Gate{{Gate: attest.GateScan, Passed: true, Reason: scanned}, {Gate: attest.GateVulns}, {Gate: attest.GateUpstream, Passed: true, Reason: upstream}},
+		Evidence: evidence,
+	}
+	prev, err := q.LockCurrentAttestation(ctx, gen.LockCurrentAttestationParams{Destination: pl.dest, Subject: e.desc.Digest.String()})
+	var old *gen.Attestation
+	if err == nil {
+		old = &prev
+	} else if !db.IsNotFound(err) {
+		return err
+	}
+	_, err = p.issue(ctx, q, repo, k, issue{project: pl.rule.ProjectID, registry: pl.reg.ID, repository: pl.item.Repository, dest: pl.dest,
+		subject: e.desc, pred: pred, platforms: plats, acc: j.acc, prev: old, reason: "admitted again", always: true})
+	return err
+}
+
+// issue is one attestation to write.
+type issue struct {
+	project, registry uuid.UUID
+	repository, dest  string
+	subject           ocispec.Descriptor
+	// pred is everything but the decision on vulnerabilities, the dates and
+	// what it supersedes.
+	pred      attest.Predicate
+	platforms []stored
+	acc       acceptance
+	prev      *gen.Attestation
+	reason    string
+	// always issues; otherwise only when attest.Due says so.
+	always bool
+}
+
+// issue decides on vulnerabilities as things are now, signs, pushes and
+// records an attestation, and marks the one it replaces as superseded.
+func (p *Pipeline) issue(ctx context.Context, q *gen.Queries, repo *target.Repo, k *keyring, x issue) (bool, error) {
+	vulns, ids := decide(x.platforms, x.acc)
+	risks, err := riskDetails(ctx, q, ids)
+	if err != nil {
+		return false, err
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	_, certEnd := signing.Validity(k.chain)
+	valid := attest.ValidUntil(now, p.Attest.Lifetime, risks, certEnd)
+	if !valid.After(now.Add(time.Minute)) {
+		return false, refused{"failed", "an attestation would expire at once: an accepted risk or the signing certificate ends now"}
+	}
+	pred := x.pred
+	for i := range pred.Gates {
+		if pred.Gates[i].Gate == attest.GateVulns {
+			pred.Gates[i] = vulns
+		}
+	}
+	pred.Admitted = !slices.ContainsFunc(pred.Gates, func(g attest.Gate) bool { return !g.Passed })
+	reason := x.reason
+	if x.prev != nil && !x.always {
+		due, why := attest.Due(attest.Current{Admitted: x.prev.Admitted, Risks: x.prev.Risks, Key: x.prev.KeyID, ValidUntil: x.prev.ValidUntil},
+			attest.Next{Admitted: pred.Admitted, Risks: ids, Key: k.key.ID, ValidUntil: valid}, now, p.Attest.Lifetime)
+		if !due {
+			return false, nil
+		}
+		reason = why
+	}
+	risk, err := json.Marshal(x.acc.pol)
+	if err != nil {
+		return false, err
+	}
+	pred.Policy = policyOf(risk, strings.TrimPrefix(pred.Policy.Trust.Version, "sha256:"), pred.Policy.Trust.Policies)
+	pred.Risks, pred.Timestamp, pred.ValidUntil, pred.Supersedes = risks, now, valid, nil
+	pred.OCISync.Version = version.Version
+	if x.prev != nil {
+		pred.Supersedes = &attest.Supersedes{Digest: x.prev.StatementDigest, Reason: reason}
+	}
+	raw, err := attest.Marshal(attest.Statement{Subject: []attest.Subject{{Name: repo.Name, Digest: map[string]string{"sha256": x.subject.Digest.Encoded()}}}, Predicate: pred})
+	if err != nil {
+		return false, err
+	}
+	a := target.Attestation{Statement: raw, Issued: now}
+	if p.Attest.Cosign {
+		sig, err := p.Signers.SignDSSE(ctx, k.signing, attest.PayloadType, raw)
+		if err != nil {
+			return false, fmt.Errorf("signing the attestation: %w", err)
+		}
+		if a.Bundle, err = attest.Bundle(raw, sig, k.hint); err != nil {
+			return false, err
+		}
+	}
+	if p.Attest.Notation {
+		// Notation counts from when it signs, in whole seconds.
+		a.Notation, a.Chain, a.Expiry = k.notation, k.chain, time.Until(valid).Truncate(time.Second)
+	}
+	got, err := repo.Attest(ctx, x.subject, a)
+	if err != nil {
+		return false, fmt.Errorf("attesting: %w", err)
+	}
+	var supersedes *uuid.UUID
+	if x.prev != nil {
+		supersedes = &x.prev.ID
+		if err := q.SupersedeAttestation(ctx, gen.SupersedeAttestationParams{ID: x.prev.ID, SupersededReason: reason}); err != nil {
+			return false, err
+		}
+	}
+	findings, err := json.Marshal(x.platforms)
+	if err != nil {
+		return false, err
+	}
+	if ids == nil {
+		ids = []uuid.UUID{}
+	}
+	_, err = q.AddAttestation(ctx, gen.AddAttestationParams{ProjectID: x.project, RegistryID: x.registry, Repository: x.repository, Destination: x.dest,
+		Subject: x.subject.Digest.String(), Statement: raw, StatementDigest: digest.FromBytes(raw).String(), Admitted: pred.Admitted, Risks: ids,
+		Findings: findings, KeyID: k.key.ID, Manifest: got.Statement, Signature: got.Signature, Bundle: got.Bundle, IssuedAt: now, ValidUntil: valid, Supersedes: supersedes})
+	return err == nil, err
+}
+
+// decide is the gate on vulnerabilities, on stored findings, and the
+// accepted risks it relies on.
+func decide(plats []stored, acc acceptance) (attest.Gate, []uuid.UUID) {
+	in := gate.Input{Accepted: func(f scan.Finding) bool {
+		_, ok := acc.covering(f)
+		return ok
+	}}
+	var ids []uuid.UUID
+	seen := map[gate.Key]bool{}
+	for _, s := range plats {
+		in.Platforms = append(in.Platforms, gate.Platform{Scanned: true, Findings: s.Findings})
+		for _, f := range s.Findings {
+			seen[gate.KeyOf(f)] = true
+			if id, ok := acc.covering(f); ok {
+				ids = append(ids, id)
+			}
+		}
+	}
+	slices.SortFunc(ids, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+	ids = slices.Compact(ids)
+	d := gate.Decide(in)
+	g := attest.Gate{Gate: attest.GateVulns, Passed: d.Passed}
+	switch {
+	case !d.Passed && len(d.Blocking) > 0:
+		g.Reason = fmt.Sprintf("%d Critical, High or unrated finding(s) without a valid accepted risk", len(d.Blocking))
+	case !d.Passed:
+		g.Reason = strings.Join(d.Incomplete, "; ")
+	case len(seen) == 0:
+		g.Reason = "no Critical, High or unrated finding"
+	default:
+		g.Reason = fmt.Sprintf("%d Critical, High or unrated finding(s), each covered by a validated accepted risk", len(seen))
+	}
+	return g, ids
+}
+
+func riskDetails(ctx context.Context, q *gen.Queries, ids []uuid.UUID) ([]attest.Risk, error) {
+	if len(ids) == 0 {
+		return []attest.Risk{}, nil
+	}
+	rows, err := q.AcceptedRiskDetails(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := []attest.Risk{}
+	for _, r := range rows {
+		out = append(out, attest.Risk{ID: r.ID, CVE: r.Vuln, Family: r.Family, Package: r.Package, Version: r.Version, Severity: scan.Severity(r.Severity).String(),
+			KEV: r.Kev, Justification: r.Justification, Requester: r.Requester, Approvers: r.Approvers, Expires: r.ExpiresOn.Format(time.DateOnly)})
+	}
+	return out, nil
+}
+
+// policyOf names the policies a decision was made under. Its version changes
+// whenever the risk policy or a trust policy in scope does.
+func policyOf(risk []byte, trust string, names []string) attest.Policy {
+	h := sha256.New()
+	h.Write(risk)
+	h.Write([]byte("\n" + trust))
+	if names == nil {
+		names = []string{}
+	}
+	return attest.Policy{Version: "sha256:" + hex.EncodeToString(h.Sum(nil)), Risk: risk, Trust: attest.Trust{Version: "sha256:" + trust, Policies: names}}
+}
+
+// Reattest renews attestations before they expire, and replaces them when what
+// they say changed: an accepted risk expired or was revoked or renewed, or the
+// key was rotated. Images that left the internal registry are left alone, and
+// so is everything while signing is off: attestations then simply expire.
+func (p *Pipeline) Reattest(ctx context.Context) error {
+	if !p.Attest.on() {
+		return nil
+	}
+	set, err := p.Store.PlatformSettings(ctx)
+	if err != nil || !set.SignImages {
+		return err
+	}
+	key, err := p.Store.ActiveSigningKey(ctx)
+	if db.IsNotFound(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	k, err := p.keyring(key)
+	if err != nil {
+		return err
+	}
+	after := gen.AttestationsToCheckParams{}
+	failed := 0
+	for {
+		rows, err := p.Store.AttestationsToCheck(ctx, after)
+		if err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			break
+		}
+		for _, r := range rows {
+			after.AfterDestination, after.AfterSubject = r.Destination, r.Subject
+			err := p.reattest(ctx, k, r.Destination, r.Subject)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if errors.Is(err, errRotated) {
+				return nil // the next run uses the new key
+			}
+			if err != nil {
+				failed++
+				slog.ErrorContext(ctx, "attestation not renewed", "image", r.Destination+"@"+r.Subject, "reason", registry.Reason(err))
+			}
+		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d attestation(s) could not be renewed", failed)
+	}
+	return nil
+}
+
+func (p *Pipeline) reattest(ctx context.Context, k *keyring, dest, subject string) error {
+	repo, err := p.Target.Repo(ctx, dest)
+	if err != nil {
+		return err
+	}
+	return p.Store.InTxRaw(ctx, func(_ pgx.Tx, q *gen.Queries) error {
+		if err := q.LockSigningShared(ctx); err != nil {
+			return err
+		}
+		if set, err := q.PlatformSettings(ctx); err != nil || !set.SignImages {
+			return errRotated
+		}
+		if a, err := q.ActiveSigningKey(ctx); err != nil || a.ID != k.key.ID {
+			return errRotated
+		}
+		cur, err := q.LockCurrentAttestation(ctx, gen.LockCurrentAttestationParams{Destination: dest, Subject: subject})
+		if db.IsNotFound(err) {
+			return nil // a push replaced it meanwhile
+		} else if err != nil {
+			return err
+		}
+		st, err := attest.Unmarshal(cur.Statement)
+		if err != nil {
+			return err
+		}
+		var plats []stored
+		if err := json.Unmarshal(cur.Findings, &plats); err != nil {
+			return err
+		}
+		d, ok, err := repo.Describe(ctx, subject)
+		if err != nil || !ok {
+			return err // gone: Reconcile records that
+		}
+		// Nobody revokes what this relies on until it is written.
+		if err := q.ShareRisks(ctx, gen.ShareRisksParams{ProjectID: cur.ProjectID, RegistryID: cur.RegistryID, Repository: cur.Repository}); err != nil {
+			return err
+		}
+		var in gate.Input
+		acc, err := p.accept(ctx, q, cur.ProjectID, cur.RegistryID, cur.Repository, &in)
+		if err != nil {
+			return err
+		}
+		_, err = p.issue(ctx, q, repo, k, issue{project: cur.ProjectID, registry: cur.RegistryID, repository: cur.Repository, dest: dest,
+			subject: d, pred: st.Predicate, platforms: plats, acc: acc, prev: &cur})
+		return err
+	})
+}

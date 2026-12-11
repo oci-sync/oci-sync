@@ -48,6 +48,15 @@ func (Resign) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{Queue: queueFeeds, MaxAttempts: 3, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: activeStates}}
 }
 
+// Reattest renews admission attestations before they expire, and replaces
+// those whose decision changed.
+type Reattest struct{}
+
+func (Reattest) Kind() string { return "reattest" }
+func (Reattest) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{Queue: queueFeeds, MaxAttempts: 3, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: activeStates}}
+}
+
 // Reconcile finds what is no longer in the internal registry, and warns about
 // keys that expire soon.
 type Reconcile struct{}
@@ -129,6 +138,24 @@ func (w *resignWorker) Timeout(*river.Job[Resign]) time.Duration { return 4 * ti
 
 func (w *resignWorker) Work(ctx context.Context, _ *river.Job[Resign]) error {
 	if err := w.p.Resign(ctx); err != nil {
+		return errors.New(registry.Reason(err))
+	}
+	// Attestations signed by the old key are replaced as well.
+	if err := w.p.Reattest(ctx); err != nil {
+		return errors.New(registry.Reason(err))
+	}
+	return nil
+}
+
+type reattestWorker struct {
+	river.WorkerDefaults[Reattest]
+	p *pipeline.Pipeline
+}
+
+func (w *reattestWorker) Timeout(*river.Job[Reattest]) time.Duration { return 4 * time.Hour }
+
+func (w *reattestWorker) Work(ctx context.Context, _ *river.Job[Reattest]) error {
+	if err := w.p.Reattest(ctx); err != nil {
 		return errors.New(registry.Reason(err))
 	}
 	return nil
