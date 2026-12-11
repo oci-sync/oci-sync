@@ -206,3 +206,49 @@ func TestAdmissionExample(t *testing.T) {
 		t.Error(out)
 	}
 }
+
+// The quickstart, as quickstart.sh applies it, is admitted under the restricted
+// standard: its Secrets, its services and the chart with its values.
+func TestQuickstartOnKubernetes(t *testing.T) {
+	k := startKube(t)
+	k.must(`{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"oci-sync","labels":{"pod-security.kubernetes.io/enforce":"restricted","pod-security.kubernetes.io/warn":"restricted","pod-security.kubernetes.io/enforce-version":"latest"}}}`, "create", "-f", "-")
+	k.must(`{"apiVersion":"v1","kind":"ServiceAccount","metadata":{"name":"default","namespace":"oci-sync"}}`, "apply", "-f", "-")
+	q := quickstartRender(t)
+	values, err := os.ReadFile("helm/quickstart/values.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := load(t, string(values))
+	var docs []string
+	for _, s := range q.secrets {
+		s.APIVersion, s.Kind = "v1", "Secret"
+		b, _ := yaml.Marshal(s)
+		docs = append(docs, string(b))
+	}
+	q.ca.APIVersion, q.ca.Kind = "v1", "ConfigMap"
+	b, _ := yaml.Marshal(q.ca)
+	docs = append(docs, string(b))
+	services, err := os.ReadFile("helm/quickstart/services.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs = append(docs, string(services))
+	for _, d := range strings.Split(r.raw, "\n---") {
+		if apiVersion.MatchString(d) && !strings.Contains(d, "monitoring.coreos.com") {
+			docs = append(docs, d)
+		}
+	}
+	if out := k.must(strings.Join(docs, "\n---\n"), "-n", "oci-sync", "apply", "--server-side", "--validate=strict", "-f", "-"); strings.Contains(strings.ToLower(out), "warning") {
+		t.Error(out)
+	}
+	pods := r.pods()
+	for n, d := range q.deploys {
+		pods[n] = d.Spec.Template
+	}
+	for n, p := range pods {
+		pod, _ := yaml.Marshal(corev1.Pod{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Pod"}, ObjectMeta: metav1.ObjectMeta{Name: "try-" + n, Labels: p.Labels}, Spec: p.Spec})
+		if out, err := k.run(string(pod), "-n", "oci-sync", "create", "--validate=strict", "-f", "-"); err != nil || strings.Contains(strings.ToLower(out), "warning") {
+			t.Errorf("the %s pod is refused: %s", n, out)
+		}
+	}
+}

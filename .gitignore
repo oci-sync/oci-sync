@@ -27,6 +27,7 @@ node_modules/
 *.p12
 *.pfx
 /deploy/compose/state/
+/deploy/helm/quickstart/state/
 
 # Editors, tools and systems
 .idea/

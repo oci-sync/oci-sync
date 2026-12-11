@@ -1,0 +1,124 @@
+# What OCI Sync needs, for a test cluster only: PostgreSQL, Zot as the internal
+# registry, and an LDAP directory. Their data is gone when a pod restarts.
+# quickstart.sh applies this after the Secrets it makes.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: quickstart-postgres
+  labels: {app.kubernetes.io/name: quickstart-postgres, app.kubernetes.io/part-of: oci-sync-quickstart}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: quickstart-postgres}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: quickstart-postgres, app.kubernetes.io/part-of: oci-sync-quickstart}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 70, runAsGroup: 70, fsGroup: 70, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: postgres
+          image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+          env:
+            - {name: POSTGRES_USER, value: owner}
+            - {name: POSTGRES_DB, value: ocisync}
+            - {name: POSTGRES_PASSWORD_FILE, value: /etc/quickstart/pg.pw}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          ports: [{name: postgres, containerPort: 5432}]
+          readinessProbe: {exec: {command: [pg_isready, -U, owner, -d, ocisync]}, periodSeconds: 2}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: run, mountPath: /var/run/postgresql}
+            - {name: tmp, mountPath: /tmp}
+            - {name: secret, mountPath: /etc/quickstart, readOnly: true}
+            - {name: initdb, mountPath: /docker-entrypoint-initdb.d, readOnly: true}
+      volumes:
+        - {name: data, emptyDir: {}}
+        - {name: run, emptyDir: {}}
+        - {name: tmp, emptyDir: {}}
+        - {name: secret, secret: {secretName: quickstart-postgres, items: [{key: pg.pw, path: pg.pw}]}}
+        - {name: initdb, secret: {secretName: quickstart-postgres, items: [{key: role.sql, path: role.sql}]}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  labels: {app.kubernetes.io/part-of: oci-sync-quickstart}
+spec:
+  selector: {app.kubernetes.io/name: quickstart-postgres}
+  ports: [{name: postgres, port: 5432, targetPort: postgres}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: quickstart-zot
+  labels: {app.kubernetes.io/name: quickstart-zot, app.kubernetes.io/part-of: oci-sync-quickstart}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: quickstart-zot}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: quickstart-zot, app.kubernetes.io/part-of: oci-sync-quickstart}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: zot
+          image: ghcr.io/project-zot/zot:v2.1.23@sha256:9d3de83ac2099e6f4843045b4c9b65b7e8baf40f92d28f54906dee9d4d390fd7
+          args: [serve, /etc/quickstart/zot.json]
+          ports: [{name: registry, containerPort: 5000}]
+          readinessProbe: {tcpSocket: {port: registry}, periodSeconds: 2}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {memory: 1Gi}}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/registry}
+            - {name: secret, mountPath: /etc/quickstart, readOnly: true}
+      volumes:
+        - {name: data, emptyDir: {}}
+        - {name: secret, secret: {secretName: quickstart-zot}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: zot
+  labels: {app.kubernetes.io/part-of: oci-sync-quickstart}
+spec:
+  selector: {app.kubernetes.io/name: quickstart-zot}
+  ports: [{name: registry, port: 5000, targetPort: registry}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: quickstart-ldap
+  labels: {app.kubernetes.io/name: quickstart-ldap, app.kubernetes.io/part-of: oci-sync-quickstart}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: quickstart-ldap}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: quickstart-ldap, app.kubernetes.io/part-of: oci-sync-quickstart}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: ldap
+          image: glauth/glauth:v2.4.0@sha256:b3efd79fc32ac626ad1b18e36ab42fac2e2ac662454582fdfa21cc82efab786b
+          command: [/app/glauth, -c, /etc/quickstart/glauth.cfg]
+          ports: [{name: ldaps, containerPort: 3893}]
+          readinessProbe: {tcpSocket: {port: ldaps}, periodSeconds: 2}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+          volumeMounts:
+            - {name: secret, mountPath: /etc/quickstart, readOnly: true}
+      volumes:
+        - {name: secret, secret: {secretName: quickstart-ldap}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ldap
+  labels: {app.kubernetes.io/part-of: oci-sync-quickstart}
+spec:
+  selector: {app.kubernetes.io/name: quickstart-ldap}
+  ports: [{name: ldaps, port: 3893, targetPort: ldaps}]

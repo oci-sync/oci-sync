@@ -1,10 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
-# Local development: ./dev.sh up | down | destroy
+# Local development: ./dev.sh up [signing] | down | destroy
 set -eu
 cd "$(dirname "$0")"
-DEV_UID=$(id -u) DEV_GID=$(id -g)
-export DEV_UID DEV_GID
+APP_UID=$(id -u) APP_GID=$(id -g)
+export APP_UID APP_GID
 umask 077
 S=state
 # Overridden by the tests, which have no Docker.
@@ -35,7 +35,7 @@ user() { # user <name> <uid> <group> <password>
 
 init() {
   [ -f "$S/done" ] && return
-  mkdir -p "$S/zot-data" "$S/upstream-data" "$S/openbao-data" "$S/builder-data"
+  mkdir -p "$S/zot-data" "$S/upstream-data" "$S/openbao-data" "$S/builder-data" "$S/agent"
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$S/ca.key" -subj "/O=OCI Sync/CN=Development CA" -days $DAYS -out "$S/ca.pem" 2>/dev/null
   cert api localhost; cert zot zot.test; cert upstream upstream.test; cert ldap ldap; cert openbao openbao; cert mail mail
   random > "$S/pg.pw"; random > "$S/app.pw"; random > "$S/zot.pw"; random > "$S/ldap.pw"; random > "$S/admin.pw"; random > "$S/user.pw"
@@ -77,21 +77,56 @@ seal "static" {
   current_key = "file:///state/seal.key"
 }
 EOF
-  : > "$S/openbao.token"
+  agent
   touch "$S/done"
 }
 
-# The key service: a key that cannot be exported, and a token that can only sign.
+# The agent keeps the builder's token fresh, signed in with the AppRole of keys().
+agent() {
+  mkdir -p "$S/agent"
+  cat > "$S/openbao-agent.hcl" <<EOF
+auto_auth {
+  method "approle" {
+    config = {
+      role_id_file_path = "/state/openbao-role-id"
+      secret_id_file_path = "/state/openbao-secret-id"
+      remove_secret_id_file_after_reading = false
+    }
+  }
+  sink "file" {
+    config = {
+      path = "/agent/token"
+    }
+  }
+}
+EOF
+}
+
+# The key service, once: a key that cannot be exported, and an AppRole that can
+# only sign. A stack from before the AppRole keeps its key and gets one.
 keys() {
-  [ -s "$S/openbao.token" ] && return
-  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-    $BAO bao operator init -format=json -recovery-shares=1 -recovery-threshold=1 > "$S/openbao.init" 2>/dev/null && break
-    sleep 1
-  done
+  [ -s "$S/openbao-secret-id" ] && return
+  if ! [ -s "$S/openbao.init" ]; then
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+      $BAO bao operator init -format=json -recovery-shares=1 -recovery-threshold=1 > "$S/openbao.init" 2>/dev/null && break
+      sleep 1
+    done
+  fi
   ROOT=$(sed -n 's/.*"root_token": *"\([^"]*\)".*/\1/p' "$S/openbao.init")
   [ -n "$ROOT" ] || { echo "OpenBao did not start" >&2; exit 1; }
   sleep 2
   bao() { $BAO env BAO_TOKEN="$ROOT" bao "$@"; }
+  [ -s "$S/dev.pub" ] || signer
+  bao auth list | grep -q '^approle/' || bao auth enable approle > /dev/null
+  bao write auth/approle/role/builder token_policies=builder token_no_default_policy=true token_ttl=1h token_max_ttl=24h > /dev/null
+  bao read -field=role_id auth/approle/role/builder/role-id > "$S/openbao-role-id"
+  bao write -f -field=secret_id auth/approle/role/builder/secret-id > "$S/openbao-secret-id.new"
+  mv "$S/openbao-secret-id.new" "$S/openbao-secret-id"
+}
+
+# A transit key, a policy that can only sign with it, and a certificate for it
+# from a development CA.
+signer() {
   bao secrets enable transit > /dev/null
   bao write -f transit/keys/dev type=ecdsa-p256 > /dev/null
   echo 'path "transit/sign/*" { capabilities = ["update"] }' | bao policy write builder - > /dev/null
@@ -102,19 +137,36 @@ keys() {
   printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=codeSigning\n' > "$S/ext"
   openssl x509 -req -in "$S/dev.csr" -force_pubkey "$S/dev.pub" -CA "$S/signing-ca.pem" -CAkey "$S/signing-ca.key" -CAcreateserial -days 365 -extfile "$S/ext" -out "$S/dev.crt" 2>/dev/null
   cat "$S/dev.crt" "$S/signing-ca.pem" > "$S/signing-chain.pem"
-  bao token create -policy=builder -no-default-policy -period=768h -field=token > "$S/openbao.token.new"
-  mv "$S/openbao.token.new" "$S/openbao.token"
+}
+
+# image builds the image from this checkout, or pulls IMAGE when it names another.
+image() {
+  if [ "${IMAGE:-oci-sync:dev}" = oci-sync:dev ]; then
+    docker compose build tool
+  else
+    docker compose --profile tool pull tool
+  fi
 }
 
 case "${1:-}" in
 up)
-  docker compose build tool
+  case "${2:-}" in
+  signing) signing=yes ;;
+  "") signing="" ;;
+  *) echo "usage: $0 up [signing]" >&2; exit 2 ;;
+  esac
+  image
   init
+  [ -s "$S/openbao-agent.hcl" ] || agent # a stack from before the agent
   docker compose up -d --wait postgres
-  docker compose up -d zot upstream ldap openbao mail
-  keys
+  docker compose up -d zot upstream ldap mail
+  if [ -n "$signing" ]; then
+    docker compose --profile signing up -d openbao
+    keys
+    docker compose --profile signing up -d openbao-agent
+  fi
   docker compose run --rm migrate
-  docker compose run --rm -T --no-deps -v ./state:/state:ro -e OCISYNC_DATABASE_URL_FILE=/state/app.url tool breakglass breakglass < "$S/admin.pw"
+  docker compose run --rm -T --no-deps -e OCISYNC_DATABASE_URL_FILE=/state/app.url tool breakglass breakglass < "$S/admin.pw"
   docker compose up -d api builder
   cat <<EOF
 
@@ -122,20 +174,24 @@ OCI Sync runs at https://localhost:8443 (its CA: deploy/compose/state/ca.pem)
 
   Administrator    breakglass / $(cat $S/admin.pw)
   Everyone else    olivia, dave, rita, rene, adam, audrey / $(cat $S/user.pw)
-  Signing key      Vault transit, transit/dev@1, chain in deploy/compose/state/signing-chain.pem
   Upstream to try  upstream.test:5000 here, localhost:5001 from this machine, no sign-in, direct, private addresses, CA in state/ca.pem
 EOF
+  if [ -n "$signing" ]; then
+    echo "  Signing key      Vault transit, transit/dev@1, chain in deploy/compose/state/signing-chain.pem"
+  else
+    echo "  Signing          no key service: turn signing off (Platform → Signing and trust), or ./dev.sh up signing"
+  fi
   ;;
-down) docker compose --profile tool down ;;
+down) docker compose --profile tool --profile signing down ;;
 destroy)
   echo "This deletes the development database, registries, keys and passwords."
   printf 'Type "destroy" to go on: '
   read -r answer
   [ "$answer" = destroy ] || exit 1
-  docker compose --profile tool down -v
+  docker compose --profile tool --profile signing down -v
   echo "Now delete deploy/compose/state yourself."
   ;;
 init) init ;;
 keys) keys ;;
-*) echo "usage: $0 up | down | destroy" >&2; exit 2 ;;
+*) echo "usage: $0 up [signing] | down | destroy" >&2; exit 2 ;;
 esac

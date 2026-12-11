@@ -569,6 +569,22 @@ func TestReadme(t *testing.T) {
 	}
 }
 
+// The chart's README shows the least it needs: that works.
+func TestChartReadme(t *testing.T) {
+	readme, err := os.ReadFile("helm/oci-sync/README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks := regexp.MustCompile("(?s)```yaml\n(.*?)```").FindAllStringSubmatch(string(readme), -1)
+	if len(blocks) != 1 {
+		t.Fatalf("%d examples", len(blocks))
+	}
+	r := load(t, blocks[0][1])
+	if len(r.np) != 3 || r.api.Spec.Template.Spec.Containers[0].Image == "" {
+		t.Errorf("%d policies", len(r.np))
+	}
+}
+
 // Every link inside the documentation leads somewhere, anchors included.
 func TestLinks(t *testing.T) {
 	anchors := func(p string) map[string]bool {
@@ -583,7 +599,7 @@ func TestLinks(t *testing.T) {
 		}
 		return out
 	}
-	for _, p := range []string{"../README.md", "../SECURITY.md", "../examples/README.md", "../docs/design.md"} {
+	for _, p := range []string{"../README.md", "../SECURITY.md", "../examples/README.md", "../docs/design.md", "compose/README.md", "helm/oci-sync/README.md"} {
 		b, err := os.ReadFile(p)
 		if err != nil {
 			t.Fatal(err)

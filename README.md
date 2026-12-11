@@ -27,24 +27,25 @@ upstream registries ──pull──▶ builder: scan ▶ gate ▶ sign ──pu
 
 ## Try it
 
-Needs Docker with compose and BuildKit, and `openssl`.
+The same image runs on a Docker host and on Kubernetes; only the configuration differs.
+Each has a getting started of a few minutes:
 
-```sh
-cd deploy/compose
-./dev.sh up        # builds the image and prints the address and passwords
-./dev.sh down      # stops it; ./dev.sh destroy also deletes its data
-```
+* **Docker Compose**, [deploy/compose](deploy/compose/README.md): PostgreSQL, Zot as the
+  internal registry, an upstream registry, an LDAP directory and a mailbox. OpenBao and its
+  agent, the key service, come with the `signing` profile. The same file is also a
+  [production baseline](deploy/compose/README.md#in-production) for one host.
 
-It starts PostgreSQL, an internal and an upstream Zot registry, OpenBao as key
-service, an LDAP directory and a mailbox (http://localhost:8025). Certificates, keys and
-passwords are made on the first start, in `deploy/compose/state`. They are for
-development: everything can read that directory. The first start downloads about 4 GB
-of vulnerability databases.
+  ```sh
+  cd deploy/compose
+  IMAGE=ghcr.io/oci-sync/oci-sync:main ./dev.sh up   # ./dev.sh up builds this checkout; ./dev.sh up signing adds OpenBao
+  ```
 
-Then, in the browser: sign in as `breakglass`, add the signing key (Platform →
-Signing and trust), add a source registry (Platform → Source registries), create a project with
-`olivia` as owner and make `rene` its risk manager. Sign in as `olivia`, allow the
-registry in the project's settings, and create a sync rule.
+* **Kubernetes**, [the Helm chart](deploy/helm/oci-sync/README.md): on a test cluster
+  such as kind, `deploy/helm/quickstart/quickstart.sh up` starts PostgreSQL, Zot and a
+  directory next to it and installs the chart.
+
+Without a key service, turn signing off first (Platform → Signing and trust): nothing is
+pushed otherwise. The first start downloads about 4 GB of vulnerability databases.
 
 ## Requirements
 
@@ -57,6 +58,9 @@ registry in the project's settings, and create a sync rule.
 | Builder | One pod. 8 GB of memory requested, 24 GB allowed, and a volume of 620 GB with the default settings. |
 
 ## Install
+
+On Kubernetes, with the chart. On one Docker host, see the
+[Compose production baseline](deploy/compose/README.md#in-production) instead.
 
 **1. Database.** As a superuser:
 
