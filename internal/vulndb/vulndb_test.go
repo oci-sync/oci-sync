@@ -456,7 +456,7 @@ func TestPreviousVersionIsKept(t *testing.T) {
 	r.now = r.now.Add(2 * time.Hour)
 	r.trivy(r.now, 11)
 	second := r.run()[TrivyDB].Digest
-	rc, ref, _ := r.Internal.open(TrivyDB)
+	rc, ref, _ := r.Internal.open(context.Background(), TrivyDB)
 	for tag, want := range map[string]string{"previous": first, "latest": second} {
 		m, err := rc.ManifestHead(context.Background(), ref.SetTag(tag))
 		if err != nil || m.GetDescriptor().Digest.String() != want {

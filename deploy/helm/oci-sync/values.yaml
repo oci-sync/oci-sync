@@ -8,8 +8,12 @@ image:
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 
-# Host of the internal registry, where everything is pushed.
+# Host of the internal registry, where everything is pushed: any OCI registry.
 registryHost: registry.internal
+# How the builder signs in to it: basic (REGISTRY_USER and REGISTRY_PASSWORD in
+# builder.existingSecret), ecr (the pod's AWS identity) or gcp (its Google
+# workload identity). With ecr or gcp, leave both keys out of builder.secretKeys.
+registryAuth: basic
 
 # How source registry credentials are encrypted: hpke, vault or awskms.
 secretsProvider: hpke
@@ -84,7 +88,8 @@ api:
 
 # One builder at a time: the cache belongs to it.
 builder:
-  # Keys: DATABASE_URL, REGISTRY_USER, REGISTRY_PASSWORD, and HPKE_PRIVATE_KEY with hpke.
+  # Keys: DATABASE_URL, REGISTRY_USER and REGISTRY_PASSWORD with registryAuth basic,
+  # and HPKE_PRIVATE_KEY with hpke.
   existingSecret: oci-sync-builder
   secretKeys: [DATABASE_URL, REGISTRY_USER, REGISTRY_PASSWORD, HPKE_PRIVATE_KEY]
   persistence:

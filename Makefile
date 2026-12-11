@@ -1,6 +1,6 @@
 export CGO_ENABLED = 0
 
-.PHONY: build web generate test linkcheck image e2e e2e-local alerts
+.PHONY: build web generate test linkcheck image e2e e2e-local registries alerts
 build: web
 	$(MAKE) binary
 
@@ -38,6 +38,11 @@ e2e: image
 
 e2e-local: binary
 	OCISYNC_E2E=local OCISYNC_E2E_BINARY=$(CURDIR)/bin/oci-sync go test -count=1 -tags e2e -timeout 20m ./test/e2e
+
+# The push path against real registries: Zot, with the Referrers API, and
+# Distribution, without. Needs Docker with compose.
+registries:
+	go test -count=1 -tags registries -timeout 15m ./test/registries
 
 alerts:
 	promtool check rules deploy/helm/oci-sync/files/alerts.yaml

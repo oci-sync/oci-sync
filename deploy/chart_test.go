@@ -561,28 +561,40 @@ func TestReadme(t *testing.T) {
 	}
 }
 
-// Every link inside the documentation leads somewhere.
+// Every link inside the documentation leads somewhere, anchors included.
 func TestLinks(t *testing.T) {
-	for _, p := range []string{"../README.md", "../examples/README.md", "../docs/design.md"} {
+	anchors := func(p string) map[string]bool {
 		b, err := os.ReadFile(p)
 		if err != nil {
 			t.Fatal(err)
 		}
-		anchors := map[string]bool{}
+		out := map[string]bool{}
 		for _, m := range regexp.MustCompile("(?m)^#+ (.+)$").FindAllStringSubmatch(string(b), -1) {
 			a := regexp.MustCompile(`[^a-z0-9 -]`).ReplaceAllString(strings.ToLower(m[1]), "")
-			anchors["#"+strings.ReplaceAll(a, " ", "-")] = true
+			out["#"+strings.ReplaceAll(a, " ", "-")] = true
+		}
+		return out
+	}
+	for _, p := range []string{"../README.md", "../SECURITY.md", "../examples/README.md", "../docs/design.md"} {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
 		}
 		for _, m := range regexp.MustCompile(`\]\(([^)]+)\)`).FindAllStringSubmatch(string(b), -1) {
 			l := m[1]
 			if strings.HasPrefix(l, "http") {
 				continue
 			}
-			if strings.HasPrefix(l, "#") {
-				if !anchors[l] {
+			file, anchor, _ := strings.Cut(l, "#")
+			target := p
+			if file != "" {
+				target = p[:strings.LastIndex(p, "/")+1] + file
+				if _, err := os.Stat(target); err != nil {
 					t.Errorf("%s: %s", p, l)
+					continue
 				}
-			} else if _, err := os.Stat(p[:strings.LastIndex(p, "/")+1] + l); err != nil {
+			}
+			if anchor != "" && (!strings.HasSuffix(target, ".md") || !anchors(target)["#"+anchor]) {
 				t.Errorf("%s: %s", p, l)
 			}
 		}

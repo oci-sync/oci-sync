@@ -59,6 +59,7 @@ type Scan struct {
 	MavenUser, MavenPassword             string
 	MavenDirect                          bool
 	MavenCA                              []byte
+	RegistryAuth                         string // basic, ecr or gcp
 	RegistryUser, RegistryPassword       string
 	RegistryCA                           []byte
 	FeedProject                          string
@@ -199,7 +200,7 @@ func Load(role string) (*Config, error) {
 			NoSandbox: g("SCAN_NO_SANDBOX", "") == "true",
 			MavenURLs: list(g("MAVEN_URLS", "https://repo1.maven.org/maven2")), MavenUser: g("MAVEN_USER", ""), MavenPassword: g("MAVEN_PASSWORD", ""),
 			MavenDirect: g("MAVEN_DIRECT", "") == "true", MavenCA: pem("MAVEN_CA_FILE"),
-			RegistryUser: g("REGISTRY_USER", ""), RegistryPassword: g("REGISTRY_PASSWORD", ""), RegistryCA: pem("REGISTRY_CA_FILE"),
+			RegistryAuth: g("REGISTRY_AUTH", "basic"), RegistryUser: g("REGISTRY_USER", ""), RegistryPassword: g("REGISTRY_PASSWORD", ""), RegistryCA: pem("REGISTRY_CA_FILE"),
 			FeedProject: g("FEED_PROJECT", "oci-sync-db"), FeedsDirect: g("FEEDS_DIRECT", "") == "true",
 			TrivyDB: g("FEED_TRIVY_DB", ""), JavaDB: g("FEED_TRIVY_JAVA_DB", ""), Checks: g("FEED_TRIVY_CHECKS", ""), OSV: g("FEED_OSV", ""), NVD: g("FEED_NVD", ""),
 			KEV: g("FEED_KEV", ""), EPSS: g("FEED_EPSS", ""), Ecosystems: list(g("FEED_OSV_ECOSYSTEMS", ""))}
@@ -225,8 +226,13 @@ func Load(role string) (*Config, error) {
 				errs = append(errs, errors.New("OCISYNC_MAVEN_URLS must be https"))
 			}
 		}
-		if c.Scan.RegistryUser == "" || c.Scan.RegistryPassword == "" {
+		switch {
+		case c.Scan.RegistryAuth == "basic" && (c.Scan.RegistryUser == "" || c.Scan.RegistryPassword == ""):
 			errs = append(errs, errors.New("OCISYNC_REGISTRY_USER and _REGISTRY_PASSWORD are required"))
+		case c.Scan.RegistryAuth != "basic" && c.Scan.RegistryAuth != "ecr" && c.Scan.RegistryAuth != "gcp":
+			errs = append(errs, errors.New("OCISYNC_REGISTRY_AUTH must be basic, ecr or gcp"))
+		case c.Scan.RegistryAuth != "basic" && (c.Scan.RegistryUser != "" || c.Scan.RegistryPassword != ""):
+			errs = append(errs, errors.New("OCISYNC_REGISTRY_USER and _REGISTRY_PASSWORD are only for OCISYNC_REGISTRY_AUTH=basic"))
 		}
 	}
 	switch {

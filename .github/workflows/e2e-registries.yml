@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# Pushes to real registries as the builder does, and reads it back as clusters
+# do: Zot, which has the Referrers API, and Distribution, which has not and gets
+# the OCI 1.1 fallback tag. test/registries/compose.yaml starts them.
+name: Registries
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - internal/target/**
+      - internal/registry/**
+      - internal/pipeline/**
+      - test/registries/**
+      - go.mod
+      - go.sum
+      - .github/workflows/e2e-registries.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  registries:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Unit tests of the push path
+        env:
+          GOTOOLCHAIN: local
+          CGO_ENABLED: "0"
+        run: go test -count=1 ./internal/target ./internal/registry
+
+      - name: Zot and Distribution, in compose
+        env:
+          GOTOOLCHAIN: local
+          CGO_ENABLED: "0"
+        run: go test -count=1 -v -tags registries -timeout 15m ./test/registries

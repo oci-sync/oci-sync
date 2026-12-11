@@ -2,6 +2,11 @@
 
 // Package target writes to the internal registry, the only place images are
 // stored. It never deletes anything there.
+//
+// The internal registry can be any implementation of the OCI Distribution
+// spec: everything goes through regclient and the standard API. Where the
+// registry has no Referrers API, what refers to an image (SBOMs, reports,
+// signatures) is listed in the fallback tag of OCI 1.1, sha256-<hex>.
 package target
 
 import (
@@ -11,64 +16,103 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/notaryproject/notation-go"
-	nregistry "github.com/notaryproject/notation-go/registry"
 	"github.com/notaryproject/notation-go/verifier"
 	"github.com/notaryproject/notation-go/verifier/trustpolicy"
 	"github.com/notaryproject/notation-go/verifier/truststore"
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
-	"oras.land/oras-go/v2/errdef"
-	"oras.land/oras-go/v2/registry/remote"
-	"oras.land/oras-go/v2/registry/remote/auth"
-	"oras.land/oras-go/v2/registry/remote/errcode"
+	"github.com/regclient/regclient"
+	rcconfig "github.com/regclient/regclient/config"
+	"github.com/regclient/regclient/scheme/reg"
+	"github.com/regclient/regclient/types/descriptor"
+	"github.com/regclient/regclient/types/errs"
+	"github.com/regclient/regclient/types/manifest"
+	"github.com/regclient/regclient/types/ref"
 )
 
 // Registry is the internal registry.
 type Registry struct {
 	Host, User, Password string
 	Client               *http.Client
+	// Login, if set, gives the account instead of User and Password, each time
+	// a repository is opened: ECR and Google issue tokens that expire.
+	Login func(context.Context) (user, password string, err error)
+
+	locks [64]sync.Mutex
 }
 
 // Repo is one repository in it.
 type Repo struct {
-	r    *remote.Repository
+	rc   *regclient.RegClient
+	ref  ref.Ref
+	reg  *Registry
 	Name string // host/path
 }
 
-func (r *Registry) Repo(path string) (*Repo, error) {
-	repo, err := remote.NewRepository(r.Host + "/" + path)
+func (r *Registry) Repo(ctx context.Context, path string) (*Repo, error) {
+	rf, err := ref.New(r.Host + "/" + path)
 	if err != nil {
 		return nil, err
 	}
-	c := &auth.Client{Client: r.Client, Cache: auth.NewCache()}
-	c.SetUserAgent("oci-sync")
-	if r.User != "" {
-		c.Credential = auth.StaticCredential(repo.Reference.Registry, auth.Credential{Username: r.User, Password: r.Password})
+	user, pass := r.User, r.Password
+	if r.Login != nil {
+		if user, pass, err = r.Login(ctx); err != nil {
+			return nil, fmt.Errorf("signing in to the internal registry: %w", err)
+		}
 	}
-	repo.Client = c
-	// The registry must support the Referrers API. Signatures in a fallback tag
-	// are lost when two writers race.
-	if err := repo.SetReferrersCapability(true); err != nil {
-		return nil, err
+	// Docker's own configuration is ignored, so no other credential is used.
+	// Nothing is cached: what was written is read back from the registry.
+	h := rcconfig.HostNewName(r.Host)
+	h.User, h.Pass = user, pass
+	rc := regclient.New(regclient.WithConfigHost(*h), regclient.WithUserAgent("oci-sync"), regclient.WithRetryLimit(3),
+		regclient.WithSlog(slog.New(slog.DiscardHandler)), regclient.WithRegOpts(reg.WithHTTPClient(r.Client)))
+	return &Repo{rc: rc, ref: rf, reg: r, Name: r.Host + "/" + path}, nil
+}
+
+// lock serializes the writers of one subject's referrers in this process.
+func (r *Registry) lock(key string) func() {
+	h := fnv.New32a()
+	h.Write([]byte(key))
+	m := &r.locks[h.Sum32()%uint32(len(r.locks))]
+	m.Lock()
+	return m.Unlock
+}
+
+func (r *Repo) at(reference string) ref.Ref {
+	if strings.Contains(reference, ":") {
+		return r.ref.SetDigest(reference)
 	}
-	return &Repo{repo, r.Host + "/" + path}, nil
+	return r.ref.SetTag(reference)
 }
 
 // Digest is what a tag or digest resolves to; empty if it does not exist.
 func (r *Repo) Digest(ctx context.Context, reference string) (string, error) {
-	d, err := r.r.Manifests().Resolve(ctx, reference)
-	if errors.Is(err, errdef.ErrNotFound) {
+	d, err := r.resolve(ctx, reference)
+	if errors.Is(err, errs.ErrNotFound) {
 		return "", nil
 	}
 	return d.Digest.String(), explain(err)
+}
+
+func (r *Repo) resolve(ctx context.Context, reference string) (ocispec.Descriptor, error) {
+	m, err := r.rc.ManifestHead(ctx, r.at(reference), regclient.WithManifestRequireDigest())
+	if err != nil {
+		return ocispec.Descriptor{}, err
+	}
+	d := m.GetDescriptor()
+	return ocispec.Descriptor{MediaType: d.MediaType, Digest: d.Digest, Size: d.Size}, nil
 }
 
 // Open reads a blob to push.
@@ -76,8 +120,10 @@ type Open func() (io.ReadCloser, error)
 
 // Blob uploads a blob, unless it is there already.
 func (r *Repo) Blob(ctx context.Context, d ocispec.Descriptor, open Open) error {
-	blobs := r.r.Blobs()
-	if ok, err := blobs.Exists(ctx, d); err != nil || ok {
+	rd := descriptor.Descriptor{MediaType: d.MediaType, Digest: d.Digest, Size: d.Size}
+	if b, err := r.rc.BlobHead(ctx, r.ref, rd); err == nil {
+		return b.Close()
+	} else if !errors.Is(err, errs.ErrNotFound) {
 		return explain(err)
 	}
 	f, err := open()
@@ -85,55 +131,130 @@ func (r *Repo) Blob(ctx context.Context, d ocispec.Descriptor, open Open) error 
 		return err
 	}
 	defer f.Close()
-	if err := blobs.Push(ctx, d, f); err != nil && !errors.Is(err, errdef.ErrAlreadyExists) {
-		return explain(err)
-	}
-	return nil
+	_, err = r.rc.BlobPut(ctx, r.ref, rd, f)
+	return explain(err)
 }
 
-// Manifest uploads a manifest by digest, byte for byte.
+// Manifest uploads a manifest by digest, byte for byte. One that refers to
+// another is then listed among that one's referrers.
 func (r *Repo) Manifest(ctx context.Context, mediaType string, raw []byte) (ocispec.Descriptor, error) {
 	d := ocispec.Descriptor{MediaType: mediaType, Digest: digest.FromBytes(raw), Size: int64(len(raw))}
+	m, err := manifest.New(manifest.WithRaw(raw), manifest.WithDesc(descriptor.Descriptor{MediaType: mediaType, Digest: d.Digest, Size: d.Size}))
+	if err != nil {
+		return d, fmt.Errorf("the manifest cannot be read: %w", err)
+	}
+	var subject *descriptor.Descriptor
+	if s, ok := m.(manifest.Subjecter); ok {
+		if subject, err = s.GetSubject(); err != nil {
+			return d, err
+		}
+	}
+	if subject != nil && subject.Digest != "" {
+		return d, r.refer(ctx, subject.Digest.String(), m)
+	}
 	if have, err := r.Digest(ctx, d.Digest.String()); err != nil || have == d.Digest.String() {
 		return d, err
 	}
-	err := r.r.Manifests().Push(ctx, d, bytes.NewReader(raw))
-	if errors.Is(err, errdef.ErrAlreadyExists) {
-		err = nil
+	return d, r.put(ctx, m)
+}
+
+func (r *Repo) put(ctx context.Context, m manifest.Manifest) error {
+	d := m.GetDescriptor()
+	err := r.rc.ManifestPut(ctx, r.ref.SetDigest(d.Digest.String()), m)
+	if status(err) == http.StatusUnsupportedMediaType && strings.Contains(d.MediaType, "docker") {
+		return ErrDocker
 	}
-	if refusedType(err) && strings.Contains(mediaType, "docker") {
-		err = ErrDocker
+	return explain(err)
+}
+
+// tries bounds how often a referrer is put again when it goes missing.
+const tries = 3
+
+// refer pushes a manifest that has a subject, and proves that the subject's
+// referrers list it. With the Referrers API, the registry keeps that list.
+// Without, regclient keeps it in the fallback tag: an index that every writer
+// reads, changes and writes back, so that another writer can drop an entry in
+// between. This process writes one subject at a time, and puts the manifest
+// again, which adds it to the index again, until it is listed.
+func (r *Repo) refer(ctx context.Context, subject string, m manifest.Manifest) error {
+	defer r.reg.lock(r.Name + "@" + subject)()
+	d := m.GetDescriptor().Digest
+	for range tries {
+		if ok, err := r.listed(ctx, subject, d); err != nil || ok {
+			return err
+		}
+		if err := r.put(ctx, m); err != nil {
+			return err
+		}
 	}
-	return d, explain(err)
+	if ok, err := r.listed(ctx, subject, d); err != nil || ok {
+		return err
+	}
+	return fmt.Errorf("the internal registry does not list %s among the referrers of %s", d, subject)
+}
+
+func (r *Repo) listed(ctx context.Context, subject string, d digest.Digest) (bool, error) {
+	l, err := r.referrers(ctx, subject)
+	return slices.ContainsFunc(l, func(x descriptor.Descriptor) bool { return x.Digest == d }), err
+}
+
+// referrers lists what refers to a manifest: through the Referrers API, or
+// the fallback tag where the registry has no such API.
+func (r *Repo) referrers(ctx context.Context, subject string) ([]descriptor.Descriptor, error) {
+	l, err := r.rc.ReferrerList(ctx, r.ref.SetDigest(subject))
+	if err != nil {
+		return nil, explain(err)
+	}
+	return l.Descriptors, nil
 }
 
 // ErrDocker means the registry is not set up to store Docker-format manifests.
 // Converting one would change its digest, and with it every upstream signature.
 var ErrDocker = errors.New("the internal registry refuses Docker-format manifests (with Zot, enable docker2s2 under http.compat)")
 
-func refusedType(err error) bool {
-	var r *errcode.ErrorResponse
-	return errors.As(err, &r) && r.StatusCode == http.StatusUnsupportedMediaType
+var httpStatus = regexp.MustCompile(`\[http ([0-9]{3})\]`)
+
+// status is the HTTP status regclient reports in an error, or 0.
+func status(err error) int {
+	if err == nil {
+		return 0
+	}
+	m := httpStatus.FindStringSubmatch(err.Error())
+	if m == nil {
+		return 0
+	}
+	var n int
+	fmt.Sscan(m[1], &n)
+	return n
 }
 
-// explain keeps what helps from the registry's answer, without addresses.
+// explain keeps the registry's answer, without addresses.
 func explain(err error) error {
-	var r *errcode.ErrorResponse
-	if !errors.As(err, &r) {
-		return err
+	if n := status(err); n != 0 {
+		return fmt.Errorf("the internal registry answered %d", n)
 	}
-	code := ""
-	if len(r.Errors) > 0 && plainCode.MatchString(r.Errors[0].Code) {
-		code = " " + r.Errors[0].Code
+	switch {
+	case errors.Is(err, errs.ErrNotFound):
+		return errors.New("the internal registry answered 404")
+	case errors.Is(err, errs.ErrHTTPUnauthorized):
+		return errors.New("the internal registry answered 401")
+	case errors.Is(err, errs.ErrHTTPRateLimit):
+		return errors.New("the internal registry answered 429")
+	case errors.Is(err, errs.ErrHTTPStatus):
+		return errors.New("the internal registry answered with an error")
+	case errors.Is(err, errs.ErrDigestMismatch):
+		return errors.New("the internal registry stored something else than was sent")
 	}
-	return fmt.Errorf("the internal registry answered %d%s", r.StatusCode, code)
+	return err
 }
-
-var plainCode = regexp.MustCompile(`^[A-Z_]{1,40}$`)
 
 // Tag points a tag at a manifest, and checks that it does.
 func (r *Repo) Tag(ctx context.Context, d ocispec.Descriptor, raw []byte, tag string) error {
-	if err := r.r.PushReference(ctx, d, bytes.NewReader(raw), tag); err != nil {
+	m, err := manifest.New(manifest.WithRaw(raw), manifest.WithDesc(descriptor.Descriptor{MediaType: d.MediaType, Digest: d.Digest, Size: d.Size}))
+	if err != nil {
+		return err
+	}
+	if err := r.rc.ManifestPut(ctx, r.ref.SetTag(tag), m); err != nil {
 		return explain(err)
 	}
 	have, err := r.Digest(ctx, tag)
@@ -149,7 +270,12 @@ var empty = []byte("{}")
 // manifest, so attaching it again changes nothing.
 func (r *Repo) Attach(ctx context.Context, subject ocispec.Descriptor, artifactType string, data []byte, annotations map[string]string) (ocispec.Descriptor, error) {
 	config := ocispec.Descriptor{MediaType: ocispec.MediaTypeEmptyJSON, Digest: digest.FromBytes(empty), Size: int64(len(empty))}
-	layer := ocispec.Descriptor{MediaType: artifactType, Digest: digest.FromBytes(data), Size: int64(len(data))}
+	return r.attach(ctx, subject, artifactType, config, artifactType, data, annotations)
+}
+
+// attach pushes a manifest with one layer that refers to subject.
+func (r *Repo) attach(ctx context.Context, subject ocispec.Descriptor, artifactType string, config ocispec.Descriptor, layerType string, data []byte, annotations map[string]string) (ocispec.Descriptor, error) {
+	layer := ocispec.Descriptor{MediaType: layerType, Digest: digest.FromBytes(data), Size: int64(len(data))}
 	for _, b := range []struct {
 		d   ocispec.Descriptor
 		raw []byte
@@ -177,7 +303,7 @@ const (
 // then reads it back and verifies it as a cluster would. It returns the digest
 // of the signature's manifest.
 func (r *Repo) Sign(ctx context.Context, subject ocispec.Descriptor, s notation.Signer, chain []*x509.Certificate) (string, error) {
-	repo := &recording{Repository: nregistry.NewRepository(r.r)}
+	repo := &notary{r: r}
 	ref := r.Name + "@" + subject.Digest.String()
 	if _, err := notation.Sign(ctx, s, repo, notation.SignOptions{SignerSignOptions: notation.SignerSignOptions{SignatureMediaType: envelope, SigningAgent: "oci-sync"}, ArtifactReference: ref}); err != nil {
 		return "", explain(err)
@@ -188,31 +314,7 @@ func (r *Repo) Sign(ctx context.Context, subject ocispec.Descriptor, s notation.
 	return repo.pushed, nil
 }
 
-// recording remembers which signature manifest was pushed.
-type recording struct {
-	nregistry.Repository
-	pushed string
-}
-
-func (r *recording) PushSignature(ctx context.Context, mediaType string, blob []byte, subject ocispec.Descriptor, ann map[string]string) (ocispec.Descriptor, ocispec.Descriptor, error) {
-	b, m, err := r.Repository.PushSignature(ctx, mediaType, blob, subject, ann)
-	r.pushed = m.Digest.String()
-	return b, m, err
-}
-
-// only narrows a repository to one signature.
-type only struct {
-	nregistry.Repository
-	digest string
-}
-
-func (o only) ListSignatures(ctx context.Context, d ocispec.Descriptor, fn func([]ocispec.Descriptor) error) error {
-	return o.Repository.ListSignatures(ctx, d, func(list []ocispec.Descriptor) error {
-		return fn(slices.DeleteFunc(slices.Clone(list), func(m ocispec.Descriptor) bool { return m.Digest.String() != o.digest }))
-	})
-}
-
-// Verify proves that one signature can be found through the Referrers API and
+// Verify proves that one signature is listed among the image's referrers, and
 // satisfies a trust policy with the chain's root and this exact signer.
 func (r *Repo) Verify(ctx context.Context, dig, sig string, chain []*x509.Certificate) error {
 	return r.verify(ctx, dig, sig, chain, nil)
@@ -233,7 +335,7 @@ func (r *Repo) verify(ctx context.Context, dig, sig string, chain []*x509.Certif
 	if err != nil {
 		return err
 	}
-	_, out, err := notation.Verify(ctx, v, only{nregistry.NewRepository(r.r), sig}, notation.VerifyOptions{ArtifactReference: r.Name + "@" + dig, MaxSignatureAttempts: 10})
+	_, out, err := notation.Verify(ctx, v, &notary{r: r, only: sig}, notation.VerifyOptions{ArtifactReference: r.Name + "@" + dig, MaxSignatureAttempts: 10})
 	if err != nil {
 		return err
 	}
@@ -241,6 +343,92 @@ func (r *Repo) verify(ctx context.Context, dig, sig string, chain []*x509.Certif
 		return errors.New("another certificate signed it")
 	}
 	return nil
+}
+
+// Limits of what a signature may be, as the notation CLI has them.
+const (
+	maxSignatureManifest = 4 << 20
+	maxSignature         = 32 << 20
+)
+
+// notary lets Notation read and write signatures through regclient. It stores
+// them in the layout Notation's own client does.
+type notary struct {
+	r      *Repo
+	only   string // when reading, only this signature manifest
+	pushed string // the signature manifest written
+}
+
+func (n *notary) Resolve(ctx context.Context, reference string) (ocispec.Descriptor, error) {
+	return n.r.resolve(ctx, reference)
+}
+
+func (n *notary) ListSignatures(ctx context.Context, d ocispec.Descriptor, fn func([]ocispec.Descriptor) error) error {
+	l, err := n.r.referrers(ctx, d.Digest.String())
+	if err != nil {
+		return err
+	}
+	var out []ocispec.Descriptor
+	for _, x := range l {
+		if x.ArtifactType == typeNotation && (n.only == "" || x.Digest.String() == n.only) {
+			out = append(out, ocispec.Descriptor{MediaType: x.MediaType, Digest: x.Digest, Size: x.Size, ArtifactType: x.ArtifactType, Annotations: x.Annotations})
+		}
+	}
+	return fn(out)
+}
+
+func (n *notary) FetchSignatureBlob(ctx context.Context, d ocispec.Descriptor) ([]byte, ocispec.Descriptor, error) {
+	if d.MediaType != ocispec.MediaTypeImageManifest || d.Size > maxSignatureManifest {
+		return nil, ocispec.Descriptor{}, errors.New("not a signature manifest")
+	}
+	m, err := n.r.rc.ManifestGet(ctx, n.r.ref.SetDigest(d.Digest.String()))
+	if err != nil {
+		return nil, ocispec.Descriptor{}, explain(err)
+	}
+	if m.GetDescriptor().Digest != d.Digest {
+		return nil, ocispec.Descriptor{}, errors.New("the internal registry sent another manifest")
+	}
+	var sm ocispec.Manifest
+	raw, err := m.RawBody()
+	if err == nil {
+		err = json.Unmarshal(raw, &sm)
+	}
+	if err != nil || len(sm.Layers) != 1 || sm.Layers[0].Size > maxSignature {
+		return nil, ocispec.Descriptor{}, errors.New("a signature manifest needs exactly one envelope, of at most 32 MiB")
+	}
+	l := sm.Layers[0]
+	b, err := n.r.rc.BlobGet(ctx, n.r.ref, descriptor.Descriptor{MediaType: l.MediaType, Digest: l.Digest, Size: l.Size})
+	if err != nil {
+		return nil, ocispec.Descriptor{}, explain(err)
+	}
+	defer b.Close()
+	data, err := io.ReadAll(io.LimitReader(b, l.Size+1))
+	if err != nil {
+		return nil, ocispec.Descriptor{}, err
+	}
+	if int64(len(data)) != l.Size || digest.FromBytes(data) != l.Digest {
+		return nil, ocispec.Descriptor{}, errors.New("the internal registry sent another signature")
+	}
+	return data, l, nil
+}
+
+// PushSignature writes what Notation's own client writes: the envelope as the
+// one layer, and an empty config whose media type says it is a signature.
+func (n *notary) PushSignature(ctx context.Context, mediaType string, blob []byte, subject ocispec.Descriptor, annotations map[string]string) (ocispec.Descriptor, ocispec.Descriptor, error) {
+	config := ocispec.Descriptor{MediaType: typeNotation, Digest: digest.FromBytes(empty), Size: int64(len(empty))}
+	ann := maps.Clone(annotations)
+	if ann == nil {
+		ann = map[string]string{}
+	}
+	if _, ok := ann[ocispec.AnnotationCreated]; !ok {
+		ann[ocispec.AnnotationCreated] = time.Now().UTC().Format(time.RFC3339)
+	}
+	d, err := n.r.attach(ctx, subject, "", config, mediaType, blob, ann)
+	if err != nil {
+		return ocispec.Descriptor{}, ocispec.Descriptor{}, err
+	}
+	n.pushed = d.Digest.String()
+	return ocispec.Descriptor{MediaType: mediaType, Digest: digest.FromBytes(blob), Size: int64(len(blob))}, d, nil
 }
 
 type roots []*x509.Certificate

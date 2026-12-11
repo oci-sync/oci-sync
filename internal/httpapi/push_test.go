@@ -231,7 +231,7 @@ func TestPush(t *testing.T) {
 	}
 	l.must(403, l.login("oscar"), "GET", "/projects/"+l.project+"/pushes", nil)
 	// A signature counts only for the key that really made it, even under one CA.
-	in, err := l.work.Pipeline.Target.Repo(repo)
+	in, err := l.work.Pipeline.Target.Repo(bg, repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -461,17 +461,18 @@ func TestPushRaces(t *testing.T) {
 		}
 	})
 	t.Run("the registry loses the signature", func(t *testing.T) {
-		// It accepts the push, and does not list it: no Referrers API.
+		// It accepts the push, and never lists it.
 		l.hook(l.internal, func(w http.ResponseWriter, r *http.Request) bool {
 			if strings.Contains(r.URL.Path, "/referrers/") {
-				w.WriteHeader(404)
+				w.Header().Set("Content-Type", ocispec.MediaTypeImageIndex)
+				fmt.Fprint(w, `{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[]}`)
 				return true
 			}
 			return false
 		})
 		_, err := l.process(rule, "team/app")
 		l.hook(l.internal, nil)
-		if err == nil || !strings.Contains(err.Error(), "cannot be verified") {
+		if err == nil || !strings.Contains(err.Error(), "does not list") {
 			t.Errorf("%v", err)
 		}
 		if l.internal.digest(t, repo, "1.0") != "" {
@@ -1407,6 +1408,47 @@ func TestPushUnsigned(t *testing.T) {
 	})
 }
 
+// A registry without the Referrers API, like Distribution, gets everything
+// attached through the fallback tag of OCI 1.1, and a cluster finds it there.
+func TestPushWithoutReferrersAPI(t *testing.T) {
+	l := newLine(t)
+	l.hook(l.internal, func(w http.ResponseWriter, r *http.Request) bool {
+		if strings.Contains(r.URL.Path, "/referrers/") {
+			w.WriteHeader(404)
+			return true
+		}
+		return false
+	})
+	l.feeds()
+	img := scantest.Image(t, scantest.Alpine())
+	l.up.image(t, "team/app", "1.0", img)
+	rule := l.create(l.spec("team/app", oas.Filter{}))
+	repo := l.dest("team/app")
+	l.is(l.sync(rule)["1.0"], "pushed", "")
+
+	want := imgDigest(t, img)
+	if got := l.internal.digest(t, repo, "1.0"); got != want {
+		t.Fatalf("%s, want %s", got, want)
+	}
+	var idx ocispec.Index
+	if err := json.Unmarshal(l.internal.fetch(t, repo+"/manifests/"+strings.Replace(want, ":", "-", 1)), &idx); err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]int{}
+	for _, d := range idx.Manifests {
+		kinds[d.ArtifactType]++
+	}
+	for kind, n := range map[string]int{"application/spdx+json": 1, "application/vnd.cyclonedx+json": 1, reportType: 1, sigType: 1} {
+		if kinds[kind] != n {
+			t.Errorf("%d %s in the fallback tag: %v", kinds[kind], kind, kinds)
+		}
+	}
+	if err := l.internal.admitted(t, repo, "1.0", l.ca, "first"); err != nil {
+		t.Error(err)
+	}
+	l.is(l.sync(rule)["1.0"], "pushed", "already up to date")
+}
+
 // Zot stores Docker-format images only when told to. Converting them would
 // change the digest, so this must be a clear message and nothing else.
 func TestPushOnZotWithoutDocker(t *testing.T) {
@@ -1509,7 +1551,7 @@ func TestPushOnZotWithOpenBao(t *testing.T) {
 	if _, err := l.process(late, "team/late"); err == nil || !strings.Contains(err.Error(), "403") {
 		t.Errorf("%v", err)
 	}
-	r, _ := reg.Repo(l.dest("team/late"))
+	r, _ := reg.Repo(bg, l.dest("team/late"))
 	if d, err := r.Digest(bg, "1.0"); d != "" || err != nil {
 		t.Errorf("an unsigned image was tagged: %s %v", d, err)
 	}

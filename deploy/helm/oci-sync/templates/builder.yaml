@@ -98,6 +98,7 @@ spec:
             {{- $_ := set $env "SCAN_MEMORY_MB" (int .Values.builder.scanMemoryMB) }}
             {{- $_ := set $env "PROXY_URL" .Values.proxy.url }}
             {{- $_ := set $env "PROXY_CA_FILE" (include "oci-sync.caPath" .Values.ca.proxy) }}
+            {{- $_ := set $env "REGISTRY_AUTH" .Values.registryAuth }}
             {{- $_ := set $env "REGISTRY_CA_FILE" (include "oci-sync.caPath" .Values.ca.registry) }}
             {{- $_ := set $env "MAVEN_CA_FILE" (include "oci-sync.caPath" .Values.ca.maven) }}
             {{- with .Values.signing }}

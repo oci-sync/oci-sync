@@ -35,6 +35,8 @@ const (
 type Internal struct {
 	Host, Project, User, Password string
 	Client                        *http.Client
+	// Login, if set, gives the account instead of User and Password.
+	Login func(context.Context) (user, password string, err error)
 }
 
 func newClient(host, user, pass string, c *http.Client) *regclient.RegClient {
@@ -44,15 +46,24 @@ func newClient(host, user, pass string, c *http.Client) *regclient.RegClient {
 		regclient.WithSlog(slog.New(slog.DiscardHandler)), regclient.WithRegOpts(reg.WithHTTPClient(c)))
 }
 
-func (i *Internal) open(feed string) (*regclient.RegClient, ref.Ref, error) {
+func (i *Internal) open(ctx context.Context, feed string) (*regclient.RegClient, ref.Ref, error) {
 	r, err := ref.New(i.Host + "/" + i.Project + "/" + feed)
-	return newClient(i.Host, i.User, i.Password, i.Client), r, err
+	if err != nil {
+		return nil, r, err
+	}
+	user, pass := i.User, i.Password
+	if i.Login != nil {
+		if user, pass, err = i.Login(ctx); err != nil {
+			return nil, r, fmt.Errorf("signing in to the internal registry: %w", err)
+		}
+	}
+	return newClient(i.Host, user, pass, i.Client), r, nil
 }
 
 // Push stores a feed and moves "latest" to it. The previous version stays
 // reachable as "previous".
 func (i *Internal) Push(ctx context.Context, feed string, c *content) (string, error) {
-	rc, r, err := i.open(feed)
+	rc, r, err := i.open(ctx, feed)
 	if err != nil {
 		return "", err
 	}
@@ -121,7 +132,7 @@ func put(ctx context.Context, rc *regclient.RegClient, r ref.Ref, path string) (
 
 // Pull downloads exactly the given version.
 func (i *Internal) Pull(ctx context.Context, feed, version, dir string) ([]file, error) {
-	rc, r, err := i.open(feed)
+	rc, r, err := i.open(ctx, feed)
 	if err != nil {
 		return nil, err
 	}

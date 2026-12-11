@@ -29,7 +29,7 @@ flowchart LR
   mvn["Maven mirror / Central"]
 
   subgraph iz["Internal zone"]
-    reg["registry.internal<br/>Harbor / Zot"]
+    reg["registry.internal<br/>any OCI registry"]
     adm["Cluster admission<br/>Kyverno / Ratify"]
   end
 
@@ -96,6 +96,7 @@ flowchart TD
 | D13 | `rules.next_run_at`, claimed with `FOR UPDATE SKIP LOCKED`, then advanced from *now* | A missed run is caught up exactly once. |
 | D14 | Outbound connections refuse link-local and metadata addresses. Private ranges need an explicit admin flag | Registry URLs, redirects and auth realms are SSRF vectors. |
 | D15 | Dependencies pinned by `go.sum`; images pinned by digest | See below. |
+| D16 | OCI Sync sits **in front of** the internal registry, whatever it is. Every registry operation goes through regclient and the OCI Distribution API. A product's own API (Harbor's, for example) may only ever be an option, behind an interface, never required | No migration, and no lock-in to one registry. None is used today. |
 
 **D15, Trivy.** Trivy had a supply-chain compromise in March 2026
 (GHSA-69fq-xp46-6x23, GO-2026-4919). The affected Go module range is
@@ -126,8 +127,9 @@ Each resolution below was accepted on 2026-11-29. **Q** marks the ones that were
 Registry and network
 1. "One-way link" means connections are opened only by the builder over HTTPS.
    It is not a hardware diode. Reading the mirrored DBs back needs responses.
-2. Internal Harbor projects already exist and the builder has a push robot
-   account. Harbor or Zot supports the Referrers API; startup checks it.
+2. The internal registry's namespaces already exist where it needs them (Harbor
+   projects, GitLab groups, ECR repositories), and the builder has an account
+   that can push.
 
 Scanning and gate
 3. Unrated findings are treated as High (fail closed). Configurable by platform.
@@ -305,9 +307,18 @@ Signing, trust and push (phase 6):
     comment in a template; since findings never block, nothing depends on it.
 82. `trivy-checks` is optional. Without it, or when it does not compile, charts
     are checked with the scanner's own checks. It never makes a scan incomplete.
-83. The internal registry must support the Referrers API and store
-    Docker-format manifests (Zot: `http.compat: ["docker2s2"]`). Converting them
-    would change the digest.
+83. The internal registry must store Docker-format manifests (Zot:
+    `http.compat: ["docker2s2"]`). Converting them would change the digest.
+83a. Changed on 2026-12-11 (US-01): the Referrers API is no longer required.
+    Without it, referrers are listed in the OCI 1.1 fallback tag,
+    `sha256-<hex>`: an index that each writer reads, changes and writes back, so
+    two writers at once can drop each other's entry. Guards: the builder writes
+    one subject at a time; after every write it reads the list back from the
+    registry, and puts the manifest again, up to three times, until it is
+    listed. A signature that is not listed fails the push, and nothing is
+    tagged. What the guards cannot stop: another tool (cosign, notation, a
+    replication job) rewriting the same tag at the same moment, and tag
+    immutability on `sha256-*`.
 84. Expiry warnings are in the API, a metric and the log. There is no platform
     mailing list to send them to.
 85. Kyverno cannot pin the signer's name, only the CA. The CA that issues signing
@@ -521,7 +532,7 @@ More silent or surprising library behaviour, each covered by a check and a test:
 | Trivy | Skips a chart that does not render, and reports no finding | Rendered first; marked unchecked |
 | Trivy | One check that does not compile disables the whole bundle | Falls back to its own checks |
 | notation-go | Asks OCSP and CRL servers named in the certificate | Revocation check off |
-| ORAS | Writes signatures to a fallback tag when the API is missing | Referrers API required, read back |
+| ORAS | Writes signatures to a fallback tag when the API is missing | Replaced by regclient (D16); every referrer is read back (83a) |
 | Zot | Refuses Docker-format manifests by default | Clear message, documented |
 
 Not tested: AWS KMS and Azure Key Vault (local fakes only), a real HSM behind the

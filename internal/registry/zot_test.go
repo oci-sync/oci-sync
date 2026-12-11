@@ -96,8 +96,8 @@ func TestZot(t *testing.T) {
 		t.Error("a missing tag resolved")
 	}
 
-	// Phase 6 stores SBOMs and signatures as referrers, so the internal registry
-	// must serve the Referrers API itself, not only the tag fallback.
+	// Zot serves the Referrers API itself. Registries without it get the
+	// fallback tag instead: internal/target and test/registries cover both.
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+conn.URL+"/v2/team/app/referrers/"+man.GetDescriptor().Digest.String(), nil)
 	req.SetBasicAuth("u", "p")
 	resp, err := s.http.Do(req)

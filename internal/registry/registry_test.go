@@ -18,6 +18,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -452,6 +454,61 @@ func TestGCP(t *testing.T) {
 	}
 	if _, _, err := c.credentials(ctxT(t), conn, m.add("junk-secret-value")); err == nil || strings.Contains(err.Error(), "junk-secret") {
 		t.Errorf("bad key: %v", err)
+	}
+}
+
+// The internal registry's account, from the builder's own cloud identity.
+func TestLogin(t *testing.T) {
+	c, _ := connector()
+	for auth, host := range map[string]string{AuthECR: "registry.internal", AuthGCP: "123456789012.dkr.ecr.eu-west-1.amazonaws.com", AuthBasic: "eu-docker.pkg.dev"} {
+		if _, err := c.Login(auth, host); err == nil {
+			t.Errorf("%s accepted for %s", auth, host)
+		}
+	}
+
+	t.Setenv("AWS_ACCESS_KEY_ID", "AKID")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "secret")
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	aws := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+		_ = json.NewEncoder(w).Encode(map[string]any{"authorizationData": []map[string]any{{
+			"authorizationToken": base64.StdEncoding.EncodeToString([]byte("AWS:pw")), "expiresAt": time.Now().Add(12 * time.Hour).Unix()}}})
+	}))
+	defer aws.Close()
+	c.awsEndpoint = aws.URL
+	c.Egress.TrustForTests(aws.Certificate())
+	login, err := c.Login(AuthECR, "123456789012.dkr.ecr.eu-west-1.amazonaws.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u, p, err := login(ctxT(t)); err != nil || u != "AWS" || p != "pw" {
+		t.Errorf("ECR: %q %q %v", u, p, err)
+	}
+
+	tok := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "ya29", "token_type": "Bearer", "expires_in": 3600})
+	}))
+	defer tok.Close()
+	c.Egress.TrustForTests(tok.Certificate())
+	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, _ := x509.MarshalPKCS8PrivateKey(k)
+	key, _ := json.Marshal(map[string]string{"type": "service_account", "client_email": "a@b", "private_key_id": "1",
+		"private_key": string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})), "token_uri": tok.URL})
+	file := filepath.Join(t.TempDir(), "adc.json")
+	if err := os.WriteFile(file, key, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", file)
+	login, err = c.Login(AuthGCP, "europe-docker.pkg.dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u, p, err := login(ctxT(t)); err != nil || u != "oauth2accesstoken" || p != "ya29" {
+		t.Errorf("GCP: %q %q %v", u, p, err)
 	}
 }
 

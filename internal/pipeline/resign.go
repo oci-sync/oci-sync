@@ -54,7 +54,7 @@ func (p *Pipeline) Resign(ctx context.Context) error {
 		for _, r := range rows {
 			after.AfterDestination, after.AfterDigest = r.Destination, r.Digest
 			err := p.resign(ctx, r, key, func(ctx context.Context, d ocispec.Descriptor) (string, error) {
-				repo, err := p.Target.Repo(r.Destination)
+				repo, err := p.Target.Repo(ctx, r.Destination)
 				if err != nil {
 					return "", err
 				}
@@ -172,7 +172,7 @@ func (p *Pipeline) Reconcile(ctx context.Context) error {
 }
 
 func (p *Pipeline) lookup(ctx context.Context, destination, reference string) (string, error) {
-	repo, err := p.Target.Repo(destination)
+	repo, err := p.Target.Repo(ctx, destination)
 	if err != nil {
 		return "", err
 	}

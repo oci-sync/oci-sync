@@ -138,8 +138,28 @@ func (c *Connector) cached(key string, mint func() (cachedToken, error)) (string
 	return t.user, t.pass, nil
 }
 
+// Login gives the internal registry's account when it is not a user and a
+// password: for ECR, a token from the builder's AWS identity; for Google
+// Artifact Registry, one from its default credentials (workload identity).
+// Tokens are renewed five minutes before they expire.
+func (c *Connector) Login(auth, host string) (func(context.Context) (string, string, error), error) {
+	conn := Connection{Type: OCI, URL: host, Auth: auth, Direct: true, AllowPrivate: true}
+	var mint func(context.Context) (cachedToken, error)
+	switch {
+	case auth == AuthECR && ecrRE.MatchString(host):
+		mint = func(ctx context.Context) (cachedToken, error) { return c.ecrToken(ctx, conn) }
+	case auth == AuthGCP && gcpRE.MatchString(host):
+		mint = func(ctx context.Context) (cachedToken, error) { return c.gcpDefaultToken(ctx, conn) }
+	default:
+		return nil, fmt.Errorf("%s authentication needs a registry host of that provider, not %s", auth, host)
+	}
+	return func(ctx context.Context) (string, string, error) {
+		return c.cached("internal|"+auth+"|"+host, func() (cachedToken, error) { return mint(ctx) })
+	}, nil
+}
+
 func (c *Connector) ecrToken(ctx context.Context, conn Connection) (cachedToken, error) {
-	hc, err := c.Egress.Client(egress.Options{Direct: conn.Direct, MaxBytes: 1 << 20})
+	hc, err := c.Egress.Client(egress.Options{Direct: conn.Direct, AllowPrivate: conn.AllowPrivate, MaxBytes: 1 << 20})
 	if err != nil {
 		return cachedToken{}, err
 	}
@@ -193,6 +213,24 @@ func (c *Connector) gcpToken(ctx context.Context, conn Connection, key []byte) (
 		return cachedToken{}, err
 	}
 	t, err := j.TokenSource(context.WithValue(ctx, oauth2.HTTPClient, hc.Client)).Token()
+	if err != nil {
+		return cachedToken{}, fmt.Errorf("GCP token: %w", err)
+	}
+	return cachedToken{"oauth2accesstoken", t.AccessToken, t.Expiry}, nil
+}
+
+// gcpDefaultToken asks Google's default credentials for a token that may
+// push. On GKE, that is the pod's workload identity.
+func (c *Connector) gcpDefaultToken(ctx context.Context, conn Connection) (cachedToken, error) {
+	hc, err := c.Egress.Client(egress.Options{Direct: conn.Direct, AllowPrivate: conn.AllowPrivate, MaxBytes: 1 << 20})
+	if err != nil {
+		return cachedToken{}, err
+	}
+	creds, err := google.FindDefaultCredentials(context.WithValue(ctx, oauth2.HTTPClient, hc.Client), "https://www.googleapis.com/auth/cloud-platform")
+	if err != nil {
+		return cachedToken{}, fmt.Errorf("GCP default credentials: %w", err)
+	}
+	t, err := creds.TokenSource.Token()
 	if err != nil {
 		return cachedToken{}, fmt.Errorf("GCP token: %w", err)
 	}

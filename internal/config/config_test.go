@@ -38,3 +38,32 @@ func TestDocumented(t *testing.T) {
 		}
 	}
 }
+
+// The internal registry takes a user and a password, or the builder's own
+// cloud identity, never both.
+func TestRegistryAuth(t *testing.T) {
+	for _, c := range []struct{ auth, user, pass, want string }{
+		{"", "", "", "_REGISTRY_PASSWORD are required"},
+		{"basic", "u", "p", ""},
+		{"ecr", "", "", ""},
+		{"gcp", "", "", ""},
+		{"ecr", "u", "p", "only for OCISYNC_REGISTRY_AUTH=basic"},
+		{"azure", "", "", "must be basic, ecr or gcp"},
+	} {
+		t.Setenv("OCISYNC_REGISTRY_AUTH", c.auth)
+		t.Setenv("OCISYNC_REGISTRY_USER", c.user)
+		t.Setenv("OCISYNC_REGISTRY_PASSWORD", c.pass)
+		_, err := Load(Builder)
+		var got string
+		if err != nil {
+			for _, line := range strings.Split(err.Error(), "\n") {
+				if strings.Contains(line, "OCISYNC_REGISTRY_") {
+					got = line
+				}
+			}
+		}
+		if c.want == "" && got != "" || c.want != "" && !strings.Contains(got, c.want) {
+			t.Errorf("%+v: %q", c, got)
+		}
+	}
+}

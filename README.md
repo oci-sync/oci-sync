@@ -1,7 +1,9 @@
 # OCI Sync
 
-OCI Sync brings container images and Helm charts from outside into an internal
-registry. Nothing gets there unless it was scanned completely, every Critical and
+OCI Sync is a layer **in front of your registry**. It brings container images and
+Helm charts from outside into the registry you already run, whether Harbor, Zot,
+Distribution, GitLab, Quay, ECR, ACR or Google Artifact Registry, without replacing it
+and without migrating anything. Nothing gets there unless it was scanned completely, every Critical and
 High finding was accepted by a risk manager, and it was signed with your key
 ([signing can be turned off](#without-signing)). The digest stays what it is upstream.
 
@@ -48,7 +50,7 @@ registry in the project's settings, and create a sync rule.
 |---|---|
 | Kubernetes | 1.30 or newer, with a network plugin that enforces NetworkPolicy. Linux 6.7 or newer on the builder's node confines the scanners' network as well; from 5.13, only their files. The container runtime's default seccomp profile must allow Landlock (containerd and CRI-O do). |
 | PostgreSQL | 17; older ones are not tested. Two roles: an owner that migrates, and a service role without rights to alter tables or the audit log. |
-| Internal registry | Must support the **OCI Referrers API**, and keep Docker-format manifests. Harbor 2.11+ does. Zot 2.1+ does with `"http": {"compat": ["docker2s2"]}`. One account that can push. In Harbor, create one project per OCI Sync project, and `oci-sync-db`. |
+| Internal registry | Any registry that implements the OCI Distribution spec and keeps Docker-format manifests. The end-to-end tests run against Zot 2.1+ (with `"http": {"compat": ["docker2s2"]}`) and Distribution 3. OCI Sync uses only the standard API, never a product's own. With the OCI Referrers API (Harbor 2.11+, Zot), SBOMs, reports and signatures are listed by the registry. Without it (Distribution), they are listed in the `sha256-<digest>` tag that OCI 1.1 defines: then tag immutability must exempt `sha256-*`, and nothing else should write to these tags ([why](docs/design.md#4-assumptions)). One account that can push: a user and password, a token, or the builder's own AWS or Google identity (`OCISYNC_REGISTRY_AUTH`). Create one repository namespace per OCI Sync project and `oci-sync-db` where the registry needs them (a Harbor project, a GitLab group, ECR repositories). |
 | Key service | Vault or OpenBao transit, AWS KMS, Azure Key Vault, or a PKCS#11 HSM. Keys never leave it. Not needed [without signing](#without-signing). |
 | Builder | One pod. 8 GB of memory requested, 24 GB allowed, and a volume of 620 GB with the default settings. |
 
@@ -242,7 +244,8 @@ The chart sets what it knows from its values. Everything else goes to `api.env` 
 
 | Variable | Default | |
 |---|---|---|
-| `OCISYNC_REGISTRY_USER`, `OCISYNC_REGISTRY_PASSWORD` | | Required. The account that pushes |
+| `OCISYNC_REGISTRY_AUTH` | `basic` | How the builder signs in to the internal registry: `basic` with the user and password below (also ACR, and Google with `_json_key`), `ecr` with its AWS identity (IRSA), `gcp` with its Google default credentials (workload identity) |
+| `OCISYNC_REGISTRY_USER`, `OCISYNC_REGISTRY_PASSWORD` | | Required with `basic`, and only then. The account that pushes |
 | `OCISYNC_REGISTRY_CA_FILE` | system | |
 | `OCISYNC_HPKE_PRIVATE_KEY` | | For `hpke` |
 | `OCISYNC_PROXY_URL` | | The corporate proxy. Without it, only what is marked *direct* is reachable |
@@ -459,7 +462,8 @@ The API exports `ocisync_http_request_seconds`, by operation and status.
 | Every image is *incomplete* | A database is missing or too old: Platform → Vulnerability databases. Right after the installation, the first download takes a while |
 | *incomplete*: Maven | The mirror answered 429 or 5xx. The run tries again by itself |
 | *failed*: no signing key is active | Add one and activate it, or [turn signing off](#without-signing) |
-| *failed*: Referrers API, or Docker manifests | The internal registry needs both: see [Requirements](#requirements) |
+| *failed*: Docker manifests | The internal registry must keep them: see [Requirements](#requirements) |
+| *failed*: "does not list … among the referrers" | Without the Referrers API, something else rewrote the `sha256-<digest>` tag, or tag immutability refused it. The run tries again |
 | A registry test times out | The proxy or firewall: the steps of the test say which host. Without a proxy, the registry must be *direct*, and the builder's egress open |
 | "private addresses" | Direct registries inside need *allow private addresses* |
 | A rule selects nothing | Tags with a suffix (`1.29.1-alpine`) are pre-releases to a version range. Use a pattern |
@@ -479,6 +483,7 @@ make build         # web interface and one static binary, bin/oci-sync
 make test          # needs OCISYNC_TEST_DATABASE_URL, a throwaway PostgreSQL superuser
 make e2e           # the whole platform in containers
 make e2e-local     # the same as processes, where there is no Docker
+make registries    # the push path against Zot and Distribution, in compose
 make image         # oci-sync:dev
 make alerts        # checks the alert rules with promtool
 make generate      # after changing api/openapi.yaml or internal/db/queries

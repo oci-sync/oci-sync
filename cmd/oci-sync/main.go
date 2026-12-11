@@ -368,6 +368,12 @@ func newWork(ctx context.Context, cfg *config.Config, store *db.Store, conn *reg
 	if err != nil {
 		return nil, fmt.Errorf("internal registry: %w", err)
 	}
+	var login func(context.Context) (string, string, error)
+	if s.RegistryAuth != registry.AuthBasic {
+		if login, err = conn.Login(s.RegistryAuth, cfg.RegistryHost); err != nil {
+			return nil, fmt.Errorf("internal registry: %w", err)
+		}
+	}
 	src := vulndb.Defaults()
 	for _, o := range []struct {
 		dst *string
@@ -381,7 +387,7 @@ func newWork(ctx context.Context, cfg *config.Config, store *db.Store, conn *reg
 		src.Ecosystems = s.Ecosystems
 	}
 	feeds := &vulndb.Mirror{Store: store, Egress: eg, Options: egress.Options{Direct: s.FeedsDirect, AllowPrivate: s.FeedsDirect}, Sources: src, Dir: s.FeedDir, Now: time.Now, Backoff: 5 * time.Second,
-		Internal: &vulndb.Internal{Host: cfg.RegistryHost, Project: s.FeedProject, User: s.RegistryUser, Password: s.RegistryPassword, Client: internal.Client}}
+		Internal: &vulndb.Internal{Host: cfg.RegistryHost, Project: s.FeedProject, User: s.RegistryUser, Password: s.RegistryPassword, Client: internal.Client, Login: login}}
 	if s.NoSandbox {
 		slog.Warn("OCISYNC_SCAN_NO_SANDBOX is set: scanners run unconfined")
 	}
@@ -404,7 +410,7 @@ func newWork(ctx context.Context, cfg *config.Config, store *db.Store, conn *reg
 		Runner:   &scan.Runner{Work: s.WorkDir, MaxMemory: s.MaxMemory, Timeout: s.Timeout, NoSandbox: s.NoSandbox},
 		Maven:    &maven.Proxy{Mirrors: s.MavenURLs, User: s.MavenUser, Password: s.MavenPassword, Client: mvn},
 		MaxImage: s.MaxImage, MaxUnpacked: s.MaxUnpacked, Signers: signers,
-		Target: &target.Registry{Host: cfg.RegistryHost, User: s.RegistryUser, Password: s.RegistryPassword, Client: internal.Client}}}, nil
+		Target: &target.Registry{Host: cfg.RegistryHost, User: s.RegistryUser, Password: s.RegistryPassword, Client: internal.Client, Login: login}}}, nil
 }
 
 // newSigners connects the key services that are configured. Their keys never

@@ -91,7 +91,7 @@ func (p *Pipeline) plan(ctx context.Context, r gen.Rule, reg gen.Registry, item 
 		return nil, refused{"failed", err.Error()}
 	}
 	pl := &plan{rule: r, reg: reg, item: item, reasons: snapReasons, sign: set.SignImages, key: key, dest: registry.Destination(proj.Slug, reg.Alias, reg.Url, item.Repository)}
-	if _, err := p.Target.Repo(pl.dest); err != nil {
+	if _, err := p.Target.Repo(ctx, pl.dest); err != nil {
 		return nil, refused{"failed", "the name cannot be used as a path in the internal registry"}
 	}
 	return pl, nil
@@ -140,7 +140,7 @@ func (p *Pipeline) current(ctx context.Context, pl *plan) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	repo, err := p.Target.Repo(pl.dest)
+	repo, err := p.Target.Repo(ctx, pl.dest)
 	if err != nil {
 		return false, err
 	}
@@ -193,7 +193,7 @@ func (pl *plan) done(changed bool, signature string) Outcome {
 // in a transaction that keeps the decision from changing until the tag moved.
 // With signing off, only the signature is left out.
 func (p *Pipeline) publish(ctx context.Context, pl *plan, upload func(context.Context, *target.Repo) error) (Outcome, error) {
-	repo, err := p.Target.Repo(pl.dest)
+	repo, err := p.Target.Repo(ctx, pl.dest)
 	if err != nil {
 		return Outcome{}, err
 	}

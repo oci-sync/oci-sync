@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# Internal registries for the end-to-end tests next to this file, which start
+# and stop them: go test -tags registries ./test/registries (needs Docker).
+# STATE is a directory the test fills with a certificate, an htpasswd file and
+# Zot's configuration. Zot has the Referrers API; Distribution does not, so it
+# gets the OCI 1.1 fallback tag.
+name: oci-sync-registries
+
+services:
+  zot:
+    image: ghcr.io/project-zot/zot:v2.1.23@sha256:9d3de83ac2099e6f4843045b4c9b65b7e8baf40f92d28f54906dee9d4d390fd7
+    command: [serve, /state/zot.json]
+    volumes: ["${STATE:?}:/state:ro"]
+    ports: ["127.0.0.1::5000"]
+
+  distribution:
+    image: registry:3.1.4@sha256:638d463b27fba27db23aede408d3460dbf887a5062d5035d05cfeea5505df1e7
+    environment:
+      REGISTRY_HTTP_ADDR: ":5000"
+      REGISTRY_HTTP_TLS_CERTIFICATE: /state/tls.pem
+      REGISTRY_HTTP_TLS_KEY: /state/tls.key
+      REGISTRY_AUTH: htpasswd
+      REGISTRY_AUTH_HTPASSWD_REALM: oci-sync
+      REGISTRY_AUTH_HTPASSWD_PATH: /state/htpasswd
+    volumes: ["${STATE:?}:/state:ro"]
+    ports: ["127.0.0.1::5000"]
