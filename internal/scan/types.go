@@ -17,12 +17,13 @@ type Analyze struct {
 	MavenURL        string `json:"mavenUrl,omitempty"`
 	JavaDB          string `json:"javaDb,omitempty"` // directory holding java-db/
 	MaxUncompressed int64  `json:"maxUncompressed"`
+	SPDX            bool   `json:"spdx,omitempty"` // an SPDX SBOM as well as the CycloneDX one
 }
 
 // Analysis is what rescans start from. No image is needed again.
 type Analysis struct {
-	SPDX        []byte          `json:"spdx"`
 	CycloneDX   []byte          `json:"cyclonedx"`
+	SPDX        []byte          `json:"spdx,omitempty"` // when asked for
 	Packages    []Package       `json:"packages"`
 	Target      json.RawMessage `json:"target"` // Trivy's own inventory
 	Unscannable []Unscannable   `json:"unscannable"`

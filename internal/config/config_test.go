@@ -39,6 +39,37 @@ func TestDocumented(t *testing.T) {
 	}
 }
 
+// CycloneDX is always made, SPDX when asked for.
+func TestSBOMFormats(t *testing.T) {
+	t.Setenv("OCISYNC_REGISTRY_USER", "u")
+	t.Setenv("OCISYNC_REGISTRY_PASSWORD", "p")
+	for _, c := range []struct {
+		formats, want string
+		spdx          bool
+	}{
+		{"", "", false},
+		{"cyclonedx", "", false},
+		{"cyclonedx,spdx", "", true},
+		{"spdx, cyclonedx", "", true},
+		{"spdx", "needs cyclonedx", true},
+		{"cyclonedx,swid", "lists cyclonedx", false},
+	} {
+		t.Setenv("OCISYNC_SBOM_FORMATS", c.formats)
+		cfg, err := Load(Builder)
+		var got string
+		if err != nil {
+			for _, line := range strings.Split(err.Error(), "\n") {
+				if strings.Contains(line, "OCISYNC_SBOM_FORMATS") {
+					got = line
+				}
+			}
+		}
+		if c.want == "" && got != "" || c.want != "" && !strings.Contains(got, c.want) || c.want == "" && cfg.Scan.SPDX != c.spdx {
+			t.Errorf("%+v: %q %+v", c, got, cfg.Scan.SPDX)
+		}
+	}
+}
+
 // The internal registry takes a user and a password, or the builder's own
 // cloud identity, never both.
 func TestRegistryAuth(t *testing.T) {

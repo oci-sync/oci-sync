@@ -173,7 +173,7 @@ func imgDigest(t *testing.T, img v1.Image) string {
 const sigType, reportType = "application/vnd.cncf.notary.signature", pipeline.ReportType
 
 func TestPush(t *testing.T) {
-	l := newLine(t)
+	l := newLine(t, func(p *pipeline.Pipeline) { p.SPDX = true })
 	l.feeds()
 	img := scantest.Image(t, scantest.Alpine())
 	l.up.image(t, "team/app", "1.0", img)
@@ -228,6 +228,12 @@ func TestPush(t *testing.T) {
 	d := decode[oas.ImageDetail](t, l.must(200, l.dave, "GET", "/projects/"+l.project+"/images/"+l.images()[0].Id.String(), nil))
 	if len(d.Signatures) != 1 || d.Signatures[0].Key != "first" || d.Signatures[0].KeyState != "active" || d.Signatures[0].Digest != want {
 		t.Errorf("%+v", d.Signatures)
+	}
+	if !slices.Equal(d.Sboms, []oas.ImageDetailSboms{"cyclonedx", "spdx"}) {
+		t.Errorf("%v", d.Sboms)
+	}
+	if b := l.must(200, l.dave, "GET", "/projects/"+l.project+"/images/"+d.Id.String()+"/sbom/spdx", nil).Body.String(); !strings.Contains(b, "SPDXRef") {
+		t.Errorf("%.100s", b)
 	}
 	l.must(403, l.login("oscar"), "GET", "/projects/"+l.project+"/pushes", nil)
 	// A signature counts only for the key that really made it, even under one CA.
@@ -670,7 +676,7 @@ func TestPushPlatforms(t *testing.T) {
 		}
 	}
 	for _, img := range []v1.Image{amd, arm} {
-		if r := l.internal.referrers(t, repo, imgDigest(t, img)); len(r["application/spdx+json"]) != 1 || len(r[reportType]) != 1 {
+		if r := l.internal.referrers(t, repo, imgDigest(t, img)); len(r["application/vnd.cyclonedx+json"]) != 1 || len(r["application/spdx+json"]) != 0 || len(r[reportType]) != 1 {
 			t.Errorf("%v", r)
 		}
 	}
@@ -1314,7 +1320,7 @@ func TestPushUnsigned(t *testing.T) {
 		t.Fatalf("%s, want %s", got, want)
 	}
 	refs := l.internal.referrers(t, repo, want)
-	for kind, n := range map[string]int{"application/spdx+json": 1, "application/vnd.cyclonedx+json": 1, reportType: 1, sigType: 0} {
+	for kind, n := range map[string]int{"application/spdx+json": 0, "application/vnd.cyclonedx+json": 1, reportType: 1, sigType: 0} {
 		if len(refs[kind]) != n {
 			t.Errorf("%d %s", len(refs[kind]), kind)
 		}
@@ -1438,7 +1444,7 @@ func TestPushWithoutReferrersAPI(t *testing.T) {
 	for _, d := range idx.Manifests {
 		kinds[d.ArtifactType]++
 	}
-	for kind, n := range map[string]int{"application/spdx+json": 1, "application/vnd.cyclonedx+json": 1, reportType: 1, sigType: 1} {
+	for kind, n := range map[string]int{"application/spdx+json": 0, "application/vnd.cyclonedx+json": 1, reportType: 1, sigType: 1} {
 		if kinds[kind] != n {
 			t.Errorf("%d %s in the fallback tag: %v", kinds[kind], kind, kinds)
 		}
@@ -1529,7 +1535,7 @@ func TestPushOnZotWithOpenBao(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil || kinds["application/spdx+json"] != 1 || kinds["application/vnd.cyclonedx+json"] != 1 || kinds[reportType] != 1 {
+	if err != nil || kinds["application/spdx+json"] != 0 || kinds["application/vnd.cyclonedx+json"] != 1 || kinds[reportType] != 1 {
 		t.Errorf("%v %v", kinds, err)
 	}
 	l.is(l.sync(rule)["1.0"], "pushed", "already up to date")

@@ -184,8 +184,11 @@ scene('a rule is written, previewed, run, changed and restored', async () => {
   await page.getByRole('tab', { name: 'SBOM' }).click()
   await page.getByRole('cell', { name: 'zlib', exact: true }).waitFor()
   await page.getByRole('button', { name: 'SBOM' }).click()
-  const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: 'SPDX JSON' }).click()])
-  assert.match(file.suggestedFilename(), /^team_tags-[0-9a-f]{12}\.spdx\.json$/)
+  // CycloneDX only: SPDX is made when the platform asks for it.
+  await page.getByRole('menuitem', { name: 'CycloneDX JSON' }).waitFor()
+  assert.equal(await page.getByRole('menuitem', { name: 'SPDX JSON' }).count(), 0)
+  const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: 'CycloneDX JSON' }).click()])
+  assert.match(file.suggestedFilename(), /^team_tags-[0-9a-f]{12}\.cyclonedx\.json$/)
   await page.goto(P + '/pushes'); await settled(page)
   await page.getByLabel('Search by image', { exact: false }).fill('team/tags')
   await page.getByText('mine/hub/team/tags:1.1.0').first().waitFor()

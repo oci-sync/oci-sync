@@ -185,8 +185,8 @@ func TestAttestations(t *testing.T) {
 		t.Errorf("gates %+v", p.Gates)
 	}
 	if len(p.Evidence) != 1 || p.Evidence[0].Digest != want || p.Evidence[0].ScanReport == nil || p.Evidence[0].ScanReport.Digest != refs[reportType][0].Digest.String() ||
-		len(p.Evidence[0].SBOMs) != 2 || p.Evidence[0].SBOMs[0].Digest != refs["application/vnd.cyclonedx+json"][0].Digest.String() ||
-		p.Evidence[0].SBOMs[1].Digest != refs["application/spdx+json"][0].Digest.String() {
+		len(p.Evidence[0].SBOMs) != 1 || p.Evidence[0].SBOMs[0].Digest != refs["application/vnd.cyclonedx+json"][0].Digest.String() ||
+		p.Evidence[0].SBOMs[0].MediaType != "application/vnd.cyclonedx+json" || len(refs["application/spdx+json"]) != 0 {
 		t.Errorf("evidence %+v", p.Evidence)
 	}
 	if len(p.Risks) != 1 || p.Risks[0].CVE != it.Vuln || p.Risks[0].Justification != "The service has no TLS listener." || p.Risks[0].Requester != "dave" ||

@@ -304,6 +304,31 @@ func (w *world) attestation(repo, digest string) (attest.Statement, string, int)
 	return newest, manifest, len(list)
 }
 
+// sbom finds the CycloneDX SBOM of a platform image among its referrers,
+// checks that it is one, and returns its digest.
+func (w *world) sbom(repo, dg string) string {
+	w.t.Helper()
+	ctx, rep := context.Background(), w.repo(repo)
+	img, err := rep.Resolve(ctx, dg)
+	must(w.t, err)
+	var list []ocispec.Descriptor
+	must(w.t, rep.Referrers(ctx, img, "application/vnd.cyclonedx+json", func(l []ocispec.Descriptor) error { list = append(list, l...); return nil }))
+	if len(list) != 1 {
+		w.t.Fatalf("%s@%s has %d CycloneDX SBOMs", repo, dg, len(list))
+	}
+	raw, err := content.FetchAll(ctx, rep, list[0])
+	must(w.t, err)
+	var m ocispec.Manifest
+	must(w.t, json.Unmarshal(raw, &m))
+	raw, err = content.FetchAll(ctx, rep, m.Layers[0])
+	must(w.t, err)
+	var bom struct{ BOMFormat string }
+	if err := json.Unmarshal(raw, &bom); err != nil || bom.BOMFormat != "CycloneDX" {
+		w.t.Errorf("not a CycloneDX SBOM: %.100s", raw)
+	}
+	return list[0].Digest.String()
+}
+
 // vexReferrer finds the OpenVEX attestation of an image as Trivy's --vex oci
 // does, and returns the referrer's manifest and the digest of the statement.
 func (w *world) vexReferrer(repo, dg string) (string, string) {
@@ -585,8 +610,14 @@ func TestEndToEnd(t *testing.T) {
 	// It carries signed proof of why it was admitted.
 	st, m, n := w.attestation("team/up/library/clean", clean)
 	if p := st.Predicate; n != 1 || !p.Admitted || len(p.Gates) != 3 || len(p.Risks) != 0 || p.Source.Digest != clean || p.Source.Registry != "up" || p.Image.Tag != "1.0" ||
-		len(p.Evidence) != 1 || len(p.Evidence[0].SBOMs) != 2 || p.Evidence[0].ScanReport == nil || p.Supersedes != nil || st.Subject[0].Digest["sha256"] != strings.TrimPrefix(clean, "sha256:") {
+		len(p.Evidence) != 1 || len(p.Evidence[0].SBOMs) != 1 || p.Evidence[0].ScanReport == nil || p.Supersedes != nil || st.Subject[0].Digest["sha256"] != strings.TrimPrefix(clean, "sha256:") {
 		t.Errorf("%d attestations, the newest: %+v", n, st)
+	}
+	// Its SBOM is CycloneDX, a referrer of the image, by the digest the attestation names.
+	if ev := st.Predicate.Evidence; len(ev) == 1 && len(ev[0].SBOMs) == 1 {
+		if got := w.sbom("team/up/library/clean", ev[0].Digest); ev[0].SBOMs[0].MediaType != "application/vnd.cyclonedx+json" || got != ev[0].SBOMs[0].Digest {
+			t.Errorf("the attestation names %+v, the registry has %s", ev[0].SBOMs[0], got)
+		}
 	}
 	must(t, w.signed("team/up/library/clean", m, "one"))
 	w.clis("team/up/library/clean", clean, m, "one", chains["one"], attest.PredicateType)

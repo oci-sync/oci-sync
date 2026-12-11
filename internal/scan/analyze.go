@@ -121,19 +121,21 @@ func runSyft(ctx context.Context, req Analyze, out *Analysis) error {
 	if err != nil {
 		return err
 	}
-	spdx, err := spdxjson.NewFormatEncoderWithConfig(spdxjson.DefaultEncoderConfig())
-	if err != nil {
-		return err
-	}
 	cdx, err := cyclonedxjson.NewFormatEncoderWithConfig(cyclonedxjson.DefaultEncoderConfig())
 	if err != nil {
 		return err
 	}
-	if out.SPDX, err = format.Encode(*doc, spdx); err != nil {
-		return err
-	}
 	if out.CycloneDX, err = format.Encode(*doc, cdx); err != nil {
 		return err
+	}
+	if req.SPDX {
+		spdx, err := spdxjson.NewFormatEncoderWithConfig(spdxjson.DefaultEncoderConfig())
+		if err != nil {
+			return err
+		}
+		if out.SPDX, err = format.Encode(*doc, spdx); err != nil {
+			return err
+		}
 	}
 
 	for p := range doc.Artifacts.Packages.Enumerate() {

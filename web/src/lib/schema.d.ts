@@ -1970,6 +1970,8 @@ export interface components {
             /** Format: int64 */
             size: number;
             complete: boolean;
+            /** @description The SBOMs there are of it: CycloneDX always, SPDX when OCISYNC_SBOM_FORMATS asks for it. None for a chart. */
+            sboms: ("cyclonedx" | "spdx")[];
             reasons: string[];
             findings: components["schemas"]["Finding"][];
             unscannable: components["schemas"]["Unscannable"][];

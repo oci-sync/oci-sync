@@ -1422,7 +1422,7 @@ components:
       properties: {path: {type: string}, reason: {type: string}}
     ImageDetail:
       type: object
-      required: [id, repository, digest, platform, size, complete, reasons, findings, unscannable, misconfigurations, signatures]
+      required: [id, repository, digest, platform, size, complete, reasons, findings, unscannable, misconfigurations, signatures, sboms]
       properties:
         id: {type: string, format: uuid}
         repository: {type: string}
@@ -1430,6 +1430,10 @@ components:
         platform: {type: string}
         size: {type: integer, format: int64}
         complete: {type: boolean}
+        sboms:
+          type: array
+          items: {type: string, enum: [cyclonedx, spdx]}
+          description: "The SBOMs there are of it: CycloneDX always, SPDX when OCISYNC_SBOM_FORMATS asks for it. None for a chart."
         reasons: {type: array, items: {type: string}}
         findings: {type: array, items: {$ref: '#/components/schemas/Finding'}}
         unscannable: {type: array, items: {$ref: '#/components/schemas/Unscannable'}}

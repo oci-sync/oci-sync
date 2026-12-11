@@ -51,6 +51,14 @@ func (s *server) GetImage(ctx context.Context, r oas.GetImageRequestObject) (oas
 	if out.Signatures, err = s.signatures(ctx, r.ProjectId, i); err != nil {
 		return nil, err
 	}
+	formats, err := s.Store.SBOMFormats(ctx, i.ID)
+	if err != nil {
+		return nil, err
+	}
+	out.Sboms = []oas.ImageDetailSboms{}
+	for _, f := range formats {
+		out.Sboms = append(out.Sboms, oas.ImageDetailSboms(f))
+	}
 	if i.ScanID == nil {
 		return out, nil
 	}

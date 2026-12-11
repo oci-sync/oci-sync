@@ -353,6 +353,14 @@
     "scanMemoryMB": {
      "type": "integer",
      "minimum": 512
+    },
+    "sbomFormats": {
+     "type": "array",
+     "uniqueItems": true,
+     "contains": {"const": "cyclonedx"},
+     "items": {
+      "enum": ["cyclonedx", "spdx"]
+     }
     }
    }
   },

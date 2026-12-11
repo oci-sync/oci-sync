@@ -670,6 +670,9 @@ func (p *Pipeline) attach(ctx context.Context, repo *target.Repo, pl *plan, img 
 	ev := attest.Evidence{Platform: img.Platform, Digest: img.Digest, SBOMs: []attest.Ref{}}
 	for _, f := range [][2]string{{"cyclonedx", "application/vnd.cyclonedx+json"}, {"spdx", "application/spdx+json"}} {
 		format, kind := f[0], f[1]
+		if format == "spdx" && !p.SPDX {
+			continue
+		}
 		raw, err := p.Store.SBOM(ctx, gen.SBOMParams{ImageID: img.ID, Format: format})
 		if db.IsNotFound(err) {
 			continue // charts have none

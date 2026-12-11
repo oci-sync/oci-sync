@@ -43,7 +43,7 @@ func (r *Runner) Analyze(ctx context.Context, a Analyze) (*Analysis, error) {
 	if err != nil {
 		return nil, err
 	}
-	if resp.Analysis == nil || len(resp.Analysis.SPDX) == 0 || len(resp.Analysis.Target) == 0 {
+	if resp.Analysis == nil || len(resp.Analysis.CycloneDX) == 0 || a.SPDX && len(resp.Analysis.SPDX) == 0 || len(resp.Analysis.Target) == 0 {
 		return nil, fmt.Errorf("%w: empty analysis", ErrScan)
 	}
 	return resp.Analysis, nil

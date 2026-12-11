@@ -409,7 +409,7 @@ func newWork(ctx context.Context, cfg *config.Config, store *db.Store, conn *reg
 	return &jobs.Work{Endpoints: ends.seen, Cache: ca, Feeds: feeds, Notify: sender, Pipeline: &pipeline.Pipeline{Store: store, Conn: conn, Cache: ca, Feeds: feeds,
 		Runner:   &scan.Runner{Work: s.WorkDir, MaxMemory: s.MaxMemory, Timeout: s.Timeout, NoSandbox: s.NoSandbox},
 		Maven:    &maven.Proxy{Mirrors: s.MavenURLs, User: s.MavenUser, Password: s.MavenPassword, Client: mvn},
-		MaxImage: s.MaxImage, MaxUnpacked: s.MaxUnpacked, Signers: signers,
+		MaxImage: s.MaxImage, MaxUnpacked: s.MaxUnpacked, Signers: signers, SPDX: s.SPDX,
 		Attest: pipeline.Attestations{Notation: cfg.Sign.AttestNotation, Cosign: cfg.Sign.AttestCosign, Lifetime: time.Duration(cfg.Sign.AttestDays) * 24 * time.Hour},
 		Target: &target.Registry{Host: cfg.RegistryHost, User: s.RegistryUser, Password: s.RegistryPassword, Client: internal.Client, Login: login}}}, nil
 }

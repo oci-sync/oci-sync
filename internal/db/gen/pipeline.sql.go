@@ -1045,6 +1045,30 @@ func (q *Queries) SBOM(ctx context.Context, arg SBOMParams) ([]byte, error) {
 	return data, err
 }
 
+const sBOMFormats = `-- name: SBOMFormats :many
+SELECT format FROM sboms WHERE image_id = $1 ORDER BY format
+`
+
+func (q *Queries) SBOMFormats(ctx context.Context, imageID uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, sBOMFormats, imageID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var format string
+		if err := rows.Scan(&format); err != nil {
+			return nil, err
+		}
+		items = append(items, format)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const saveInventory = `-- name: SaveInventory :exec
 UPDATE images SET inventory = $2, unscannable = $3, analyzed_at = now() WHERE id = $1
 `

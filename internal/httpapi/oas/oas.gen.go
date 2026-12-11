@@ -210,6 +210,24 @@ func (e FirewallEntryRoute) Valid() bool {
 	}
 }
 
+// Defines values for ImageDetailSboms.
+const (
+	Cyclonedx ImageDetailSboms = "cyclonedx"
+	Spdx      ImageDetailSboms = "spdx"
+)
+
+// Valid indicates whether the value is a known member of the ImageDetailSboms enum.
+func (e ImageDetailSboms) Valid() bool {
+	switch e {
+	case Cyclonedx:
+		return true
+	case Spdx:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ImageSignatureKeyState.
 const (
 	ImageSignatureKeyStateActive     ImageSignatureKeyState = "active"
@@ -1321,14 +1339,20 @@ type ImageDetail struct {
 	Platform          string             `json:"platform"`
 	Reasons           []string           `json:"reasons"`
 	Repository        string             `json:"repository"`
-	ScannedAt         *time.Time         `json:"scannedAt,omitempty"`
-	Signatures        []ImageSignature   `json:"signatures"`
-	Size              int64              `json:"size"`
+
+	// Sboms The SBOMs there are of it: CycloneDX always, SPDX when OCISYNC_SBOM_FORMATS asks for it. None for a chart.
+	Sboms      []ImageDetailSboms `json:"sboms"`
+	ScannedAt  *time.Time         `json:"scannedAt,omitempty"`
+	Signatures []ImageSignature   `json:"signatures"`
+	Size       int64              `json:"size"`
 
 	// Unchecked Why a chart could not be checked for misconfigurations
 	Unchecked   *string       `json:"unchecked,omitempty"`
 	Unscannable []Unscannable `json:"unscannable"`
 }
+
+// ImageDetailSboms defines model for ImageDetail.Sboms.
+type ImageDetailSboms string
 
 // ImageSignature defines model for ImageSignature.
 type ImageSignature struct {

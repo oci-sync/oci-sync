@@ -268,7 +268,8 @@ func (l *line) feeds(list ...scantest.Advisory) {
 	}
 }
 
-func newLine(t *testing.T) *line {
+// newLine builds a pipeline as main does; mod changes its settings.
+func newLine(t *testing.T, mod ...func(*pipeline.Pipeline)) *line {
 	e := newEnv(t)
 	l := &line{up: newOCI(t), internal: newOCI(t), dir: t.TempDir(), files: map[string][]byte{}, upd: time.Now().UTC().Add(-time.Hour).Truncate(time.Second)}
 	l.keys, l.ca = &keys{m: map[string]*ecdsa.PrivateKey{}}, signtest.NewCA(t, "signing")
@@ -321,6 +322,9 @@ func newLine(t *testing.T) *line {
 		Maven:  &maven.Proxy{Mirrors: []string{web.URL + "/maven2"}, Client: hc}, MaxImage: 1 << 30, MaxUnpacked: 1 << 30,
 		Target: &target.Registry{Host: l.internal.host, Client: hc.Client}, Signers: &signing.Signers{Backends: map[string]signing.Backend{signing.Vault: l.keys}},
 		Attest: pipeline.Attestations{Notation: true, Cosign: true, Lifetime: 30 * 24 * time.Hour}}}
+	for _, m := range mod {
+		m(l.work.Pipeline)
+	}
 	if l.client, err = jobs.NewBuilder(e.store, conn, l.work); err != nil {
 		t.Fatal(err)
 	}
@@ -480,10 +484,13 @@ func TestPipeline(t *testing.T) {
 		t.Fatalf("%+v", imgs)
 	}
 	img := "/projects/" + l.project + "/images/" + imgs[0].Id.String()
-	for format, want := range map[string]string{"spdx": "SPDXRef", "cyclonedx": "CycloneDX"} {
-		if b := l.must(200, l.dave, "GET", img+"/sbom/"+format, nil).Body.String(); !strings.Contains(b, want) || !strings.Contains(b, "libssl3") {
-			t.Errorf("%s: %.100s", format, b)
-		}
+	// CycloneDX only, unless SPDX is asked for.
+	if b := l.must(200, l.dave, "GET", img+"/sbom/cyclonedx", nil).Body.String(); !strings.Contains(b, "CycloneDX") || !strings.Contains(b, "libssl3") {
+		t.Errorf("%.100s", b)
+	}
+	l.must(404, l.dave, "GET", img+"/sbom/spdx", nil)
+	if d := decode[oas.ImageDetail](t, l.must(200, l.dave, "GET", img, nil)); !slices.Equal(d.Sboms, []oas.ImageDetailSboms{"cyclonedx"}) {
+		t.Errorf("%v", d.Sboms)
 	}
 	other := "/projects/" + l.other + "/images/" + imgs[0].Id.String()
 	for _, p := range []string{other, other + "/sbom/spdx"} {

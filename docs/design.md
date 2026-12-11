@@ -99,6 +99,7 @@ flowchart TD
 | D16 | OCI Sync sits **in front of** the internal registry, whatever it is. Every registry operation goes through regclient and the OCI Distribution API. A product's own API (Harbor's, for example) may only ever be an option, behind an interface, never required | No migration, and no lock-in to one registry. None is used today. |
 | D17 | Admission attestations are **short-lived**: each expires after `OCISYNC_ATTESTATION_DAYS` (30) or at the end of the earliest accepted risk's last day, whichever is first, and is re-issued before that. A new one supersedes the old on record; nothing is deleted from the registry | Decided on 2026-12-11 (US-03). Kyverno checks one attestation per type and cannot tell which is newest among Notation signatures. An old one must therefore stop verifying by itself, and only its expiry does that. Cost: a revoked risk reaches clusters when the attestation that relied on it expires, and referrers grow with each renewal. |
 | D18 | Risk acceptances are **VEX statements**. The requester picks the status: `affected` (the risk is accepted), `not_affected` with an OpenVEX justification, or `fixed`. Each is validated the same way. `under_investigation` is never chosen: an open request is exported with it. `GET /projects/{id}/vex` exports OpenVEX 0.2.0 or CycloneDX 1.6 VEX of the validated, unexpired entries and the open requests. Each admission attestation that relies on accepted risks comes with a signed OpenVEX in-toto attestation, named in its `vex` | Decided on 2026-12-11 (US-04). Other tools (Dependency-Track, Trivy) read the acceptances without a redesign. Trivy's `--vex oci` reads OpenVEX only as an in-toto attestation, so the referrer is one, signed like the admission attestation. Cost: one more referrer per renewal, and Trivy reads it unverified. |
+| D19 | The SBOM is **CycloneDX JSON**, from syft; SPDX JSON is made as well only when `OCISYNC_SBOM_FORMATS` lists it. Each is attached to its platform image as a referrer, and the admission attestation names it by digest | Decided on 2026-12-11 (US-05). Dependency-Track and most tools read CycloneDX; the VEX export (D18) and the image page already use it. |
 
 **D15, Trivy.** Trivy had a supply-chain compromise in March 2026
 (GHSA-69fq-xp46-6x23, GO-2026-4919). The affected Go module range is
@@ -433,6 +434,10 @@ Deployment (phase 8):
     what a cluster checks.
 116. How Dependency-Track matches the exported packages to its own components
     is not verified.
+117. The SBOM formats apply when an image is analysed. An image analysed
+    before a change keeps the SBOMs it has, and a push attaches only those
+    that are asked for now. Older images may still have an SPDX one stored; it
+    can be downloaded, and is no longer attached.
 
 ## 5. Data model
 

@@ -114,7 +114,7 @@
             "properties": {
               "platform": {"description": "os/architecture[/variant], or chart.", "type": "string", "minLength": 1},
               "digest": {"$ref": "#/$defs/digest"},
-              "sboms": {"type": "array", "items": {"$ref": "#/$defs/ref"}},
+              "sboms": {"description": "The SBOMs attached to the platform image as referrers, by the digest of the referrer: CycloneDX JSON, and SPDX JSON when asked for. None for a chart.", "type": "array", "items": {"$ref": "#/$defs/ref"}},
               "scanReport": {"$ref": "#/$defs/ref"}
             }
           }

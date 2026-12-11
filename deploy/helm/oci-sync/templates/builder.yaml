@@ -96,6 +96,7 @@ spec:
             {{- $env := fromYaml (include "oci-sync.common" .) }}
             {{- $_ := set $env "DATA_DIR" "/var/lib/oci-sync" }}
             {{- $_ := set $env "SCAN_MEMORY_MB" (int .Values.builder.scanMemoryMB) }}
+            {{- $_ := set $env "SBOM_FORMATS" (join "," .Values.builder.sbomFormats) }}
             {{- $_ := set $env "PROXY_URL" .Values.proxy.url }}
             {{- $_ := set $env "PROXY_CA_FILE" (include "oci-sync.caPath" .Values.ca.proxy) }}
             {{- $_ := set $env "REGISTRY_AUTH" .Values.registryAuth }}

@@ -14,6 +14,8 @@ INSERT INTO sboms (image_id, format, data) VALUES ($1, $2, $3)
 ON CONFLICT (image_id, format) DO UPDATE SET data = excluded.data;
 -- name: SBOM :one
 SELECT data FROM sboms WHERE image_id = $1 AND format = $2;
+-- name: SBOMFormats :many
+SELECT format FROM sboms WHERE image_id = $1 ORDER BY format;
 -- name: CreateScan :one
 INSERT INTO scans (image_id, feeds, reasons, findings, counts) VALUES ($1, $2, $3, $4, $5) RETURNING *;
 -- name: SetLatestScan :exec

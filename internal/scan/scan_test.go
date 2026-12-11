@@ -4,6 +4,7 @@ package scan
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -75,8 +76,9 @@ func TestAnalyzeAndMatch(t *testing.T) {
 			t.Errorf("%s is missing from %v", want, purls(a))
 		}
 	}
-	if !strings.Contains(string(a.SPDX), "SPDX-2") || !strings.Contains(string(a.CycloneDX), `"CycloneDX"`) {
-		t.Error("an SBOM format is missing")
+	// CycloneDX by default; SPDX only when asked for.
+	if !strings.Contains(string(a.CycloneDX), `"CycloneDX"`) || a.SPDX != nil {
+		t.Errorf("SBOMs: %d bytes of CycloneDX, %d of SPDX", len(a.CycloneDX), len(a.SPDX))
 	}
 	if !slices.ContainsFunc(a.Unscannable, func(u Unscannable) bool { return u.Path == "/opt/mystery" }) {
 		t.Errorf("an unidentified binary was not reported: %+v", a.Unscannable)
@@ -535,5 +537,29 @@ func TestHostileArchive(t *testing.T) {
 			t.Errorf("%s: the rest of the image was lost: %v", name, purls(a))
 		}
 		t.Logf("%s: err=%v", name, err)
+	}
+}
+
+// SPDX is made from the same syft inventory as CycloneDX, when asked for.
+func TestSPDX(t *testing.T) {
+	a, err := runner(t).Analyze(context.Background(), Analyze{Layout: scantest.Layout(t, scantest.Image(t, scantest.Alpine())), MaxUncompressed: gib, SPDX: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		SPDXVersion string `json:"spdxVersion"`
+		Packages    []struct {
+			Name string `json:"name"`
+		} `json:"packages"`
+	}
+	if err := json.Unmarshal(a.SPDX, &doc); err != nil {
+		t.Fatal(err)
+	}
+	musl := false
+	for _, p := range doc.Packages {
+		musl = musl || p.Name == "musl"
+	}
+	if !strings.HasPrefix(doc.SPDXVersion, "SPDX-2") || !musl || !strings.Contains(string(a.CycloneDX), `"musl"`) {
+		t.Errorf("%s, %d packages; CycloneDX %d bytes", doc.SPDXVersion, len(doc.Packages), len(a.CycloneDX))
 	}
 }

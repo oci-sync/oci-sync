@@ -52,6 +52,8 @@ type Pipeline struct {
 	Signers *signing.Signers
 	// Attest says how each admission is attested. The zero value attests nothing.
 	Attest Attestations
+	// SPDX makes and attaches an SPDX SBOM as well as the CycloneDX one.
+	SPDX bool
 }
 
 // Wait asks to try again later: a limit is reached.
@@ -630,7 +632,7 @@ func (p *Pipeline) analyze(ctx context.Context, h *held, snap *vulndb.Snapshot) 
 		return nil, err
 	}
 	defer done()
-	req := scan.Analyze{Layout: dir, JavaDB: snap.JavaDir, MaxUncompressed: p.MaxUnpacked}
+	req := scan.Analyze{Layout: dir, JavaDB: snap.JavaDir, MaxUncompressed: p.MaxUnpacked, SPDX: p.SPDX}
 	if p.Maven == nil {
 		return p.Runner.Analyze(ctx, req)
 	}
@@ -661,6 +663,9 @@ func (p *Pipeline) save(ctx context.Context, id uuid.UUID, a *scan.Analysis, inv
 	}
 	return p.Store.InTx(ctx, func(q *gen.Queries) error {
 		for format, data := range map[string][]byte{"spdx": a.SPDX, "cyclonedx": a.CycloneDX} {
+			if len(data) == 0 {
+				continue // not asked for
+			}
 			if err := q.SaveSBOM(ctx, gen.SaveSBOMParams{ImageID: id, Format: format, Data: pack(data)}); err != nil {
 				return err
 			}

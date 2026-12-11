@@ -98,6 +98,7 @@ builder:
     storageClass: ""
     existingClaim: ""
   scanMemoryMB: 4096 # per scan; four scans run at once
+  sbomFormats: [cyclonedx] # cyclonedx is always made; add spdx for an SPDX SBOM as well
   env: {}
   extraEnv: []
   resources:

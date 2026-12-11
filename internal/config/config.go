@@ -58,6 +58,7 @@ type Scan struct {
 	MaxMemory, MaxImage, MaxUnpacked     int64
 	Timeout                              time.Duration
 	NoSandbox                            bool
+	SPDX                                 bool // an SPDX SBOM as well as the CycloneDX one
 	MavenURLs                            []string
 	MavenUser, MavenPassword             string
 	MavenDirect                          bool
@@ -234,6 +235,18 @@ func Load(role string) (*Config, error) {
 		// Kyverno verifies at most 50 attestations of an image, and each renewal adds one.
 		if c.Sign.AttestDays = size("ATTESTATION_DAYS", "30"); c.Sign.AttestDays < 1 || c.Sign.AttestDays > 90 {
 			errs = append(errs, errors.New("OCISYNC_ATTESTATION_DAYS must be from 1 to 90"))
+		}
+		// CycloneDX is what Dependency-Track and the VEX export use: it is always made.
+		sbom := list(g("SBOM_FORMATS", "cyclonedx"))
+		for _, f := range sbom {
+			if f == "spdx" {
+				c.Scan.SPDX = true
+			} else if f != "cyclonedx" {
+				errs = append(errs, errors.New("OCISYNC_SBOM_FORMATS lists cyclonedx, and spdx if wanted"))
+			}
+		}
+		if !slices.Contains(sbom, "cyclonedx") {
+			errs = append(errs, errors.New("OCISYNC_SBOM_FORMATS needs cyclonedx: it is always made"))
 		}
 		if c.Scan.Timeout, err = time.ParseDuration(g("SCAN_TIMEOUT", "20m")); err != nil || c.Scan.Timeout < time.Minute {
 			errs = append(errs, errors.New("OCISYNC_SCAN_TIMEOUT must be a duration of at least 1m"))

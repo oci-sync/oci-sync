@@ -257,6 +257,7 @@ The chart sets what it knows from its values. Everything else goes to `api.env` 
 | `OCISYNC_MAX_IMAGE_GB`, `OCISYNC_MAX_UNPACKED_GB` | `20`, `60` | Larger images are refused |
 | `OCISYNC_SCAN_MEMORY_MB`, `OCISYNC_SCAN_TIMEOUT` | `4096`, `20m` | Per scan. Four run at once |
 | `OCISYNC_SCAN_NO_SANDBOX` | | `true` runs scanners unconfined, on kernels without Landlock. Do not |
+| `OCISYNC_SBOM_FORMATS` | `cyclonedx` | The [SBOMs](#admission-attestations) made and attached to each image: `cyclonedx`, or `cyclonedx,spdx`. CycloneDX is always made. A change applies to images analysed from then on |
 | `OCISYNC_MAVEN_URLS` | Maven Central | Mirrors, in order, separated by commas |
 | `OCISYNC_MAVEN_USER`, `OCISYNC_MAVEN_PASSWORD`, `OCISYNC_MAVEN_CA_FILE` | | |
 | `OCISYNC_MAVEN_DIRECT` | | `true` skips the proxy, for a mirror inside |
@@ -440,6 +441,15 @@ of the decision, attached to it as a referrer before its tag is moved. Its predi
 and its version, the upstream image and its original digest, the version of the risk and
 trust policies, each gate with its result and reason, the digests of the SBOMs and scan
 reports, and each accepted risk with its justification, requester, approvers and expiry.
+
+The SBOM is CycloneDX JSON, made by syft, which Dependency-Track and most tools read; with
+`OCISYNC_SBOM_FORMATS=cyclonedx,spdx` there is an SPDX JSON one as well. Each is a referrer
+of the platform image it describes, of type `application/vnd.cyclonedx+json` (or
+`application/spdx+json`), and the attestation names it by the digest of that referrer:
+
+```sh
+oras discover --artifact-type application/vnd.cyclonedx+json $IMAGE@$PLATFORM_DIGEST
+```
 
 It is signed with the active signing key, in the formats of `OCISYNC_ATTESTATION_FORMATS`:
 

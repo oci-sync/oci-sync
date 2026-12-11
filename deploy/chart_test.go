@@ -58,6 +58,7 @@ builder:
   secretKeys: [DATABASE_URL, REGISTRY_USER, REGISTRY_PASSWORD, SMTP_PASSWORD]
   env: {MAX_IMAGE_GB: 40, WEBHOOKS_DIRECT: true, MAVEN_URLS: "https://nexus.corp.example/maven"}
   persistence: {storageClass: fast}
+  sbomFormats: [cyclonedx, spdx]
 signing:
   vault: {addr: "https://vault.corp.example:8200", tokenPath: /vault/token}
   awsKms: true
@@ -288,7 +289,7 @@ func TestEnvironment(t *testing.T) {
 		}
 	}
 	for k, v := range map[string]string{"OCISYNC_SMTP_PORT": "587", "OCISYNC_MAX_IMAGE_GB": "40", "OCISYNC_WEBHOOKS_DIRECT": "true", "OCISYNC_SIGN_AWS_KMS": "true", "OCISYNC_SIGN_PKCS11_SOCKET": "/run/oci-sync-p11/p11.sock", "OCISYNC_REGISTRY_CA_FILE": "/etc/oci-sync/ca/r.pem",
-		"OCISYNC_ATTESTATION_FORMATS": "notation,cosign", "OCISYNC_ATTESTATION_DAYS": "7"} {
+		"OCISYNC_ATTESTATION_FORMATS": "notation,cosign", "OCISYNC_ATTESTATION_DAYS": "7", "OCISYNC_SBOM_FORMATS": "cyclonedx,spdx"} {
 		if got := env(r.bld.Spec.Template)[k]; got != v {
 			t.Errorf("%s: %q", k, got)
 		}
@@ -453,6 +454,8 @@ func TestRefusedValues(t *testing.T) {
 		"no attestation format": base + "signing: {attestations: {formats: []}}",
 		"attestation format":    base + "signing: {attestations: {formats: [sigstore]}}",
 		"attestation days":      base + "signing: {attestations: {days: 365}}",
+		"spdx only":             base + "builder: {sbomFormats: [spdx]}",
+		"sbom format":           base + "builder: {sbomFormats: [cyclonedx, swid]}",
 		"smtp without sender":   base + "smtp: {host: s}",
 		"role":                  base + "migrate: {appRole: 'x; DROP'}",
 		"empty peer":            strings.Replace(base, "{ipBlock: {cidr: 10.0.1.5/32}}", "{}", 1),
