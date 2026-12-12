@@ -1643,8 +1643,14 @@ type Pin struct {
 
 // Pipeline defines model for Pipeline.
 type Pipeline struct {
-	Cache  CacheSettings `json:"cache"`
-	Policy Policy        `json:"policy"`
+	Cache CacheSettings `json:"cache"`
+
+	// MalwareFailOpen The project's setting: what could not be scanned completely is pushed with a warning, instead of blocked
+	MalwareFailOpen bool `json:"malwareFailOpen"`
+
+	// MalwareScan Whether every image and chart is scanned for malware: OCISYNC_MALWARE_ENABLED of the builder
+	MalwareScan bool   `json:"malwareScan"`
+	Policy      Policy `json:"policy"`
 
 	// SignImages Whether images are signed at all
 	SignImages bool `json:"signImages"`

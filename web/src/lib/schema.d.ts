@@ -2511,6 +2511,10 @@ export interface components {
             signing: boolean;
             /** @description Whether images are signed at all */
             signImages: boolean;
+            /** @description Whether every image and chart is scanned for malware: OCISYNC_MALWARE_ENABLED of the builder */
+            malwareScan: boolean;
+            /** @description The project's setting: what could not be scanned completely is pushed with a warning, instead of blocked */
+            malwareFailOpen: boolean;
         };
         SearchResult: {
             /** @enum {string} */

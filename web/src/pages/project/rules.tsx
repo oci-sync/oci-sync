@@ -58,8 +58,19 @@ export function Rules() {
   )
 }
 
+/** What a rule's images go through for malware: the platform's switch and the project's setting. */
+function MalwareScan({ pid, owner }: { pid: string; owner: boolean }) {
+  const q = useQuery({ queryKey: ['p', pid, 'pipeline'], queryFn: () => call(api.GET('/projects/{projectId}/pipeline', { params: { path: { projectId: pid } } })) })
+  const p = q.data
+  if (!p) return <span className="text-muted">…</span>
+  if (!p.malwareScan) return <span><Badge>Off</Badge> <span className="text-muted">Not scanned: a platform admin switches it on for every project.</span></span>
+  return <span><Badge tone={p.malwareFailOpen ? 'medium' : 'good'}>{p.malwareFailOpen ? 'On, fail open' : 'On'}</Badge>{' '}
+    <span className="text-muted">Every layer and chart is scanned with ClamAV; a detection blocks. {p.malwareFailOpen ? 'What cannot be scanned completely is pushed with a warning.' : 'What cannot be scanned completely blocks too.'}</span>
+    {owner && <> <Link className="text-primary underline" to={`/p/${pid}/settings`}>Change</Link></>}</span>
+}
+
 export function RulePage() {
-  const { pid, editRules } = useProject()
+  const { pid, editRules, owner } = useProject()
   const { id = '' } = useParams()
   const go = useNavigate()
   const qc = useQueryClient()
@@ -79,7 +90,7 @@ export function RulePage() {
       <Confirm title="Delete this rule?" text={<p>What it brought in stays in the internal registry. Its runs and versions are deleted.</p>} action="Delete" danger trigger={(o) => <Button variant="outline" onClick={o}><Trash2 aria-hidden />Delete</Button>} run={async () => { await call(api.DELETE('/projects/{projectId}/rules/{ruleId}', { params: { path } })); toast('The rule was deleted.'); go(`/p/${pid}/rules`); await qc.invalidateQueries({ queryKey: ['p', pid, 'rules'] }) }} /></>}>
       {!r.registryUsable && <Alert tone="error">The registry is disabled, or this project no longer allows it. The rule cannot run.</Alert>}
       <div className="grid gap-5 xl:grid-cols-2">
-        <Card><CardHead title="Rule" action={<Badge tone={r.spec.enabled ? 'good' : 'neutral'}>{r.spec.enabled ? 'Enabled' : 'Disabled'}</Badge>} /><div className="p-5"><Facts items={[['Selects', <span key="f" className="break-all">{filterWords(r.spec.filter).join('; ')}</span>], ['Destination', <Mono key="d" className="break-all">{r.destination}</Mono>], ['Schedule (UTC)', <span key="s">{r.schedule.description} <Mono className="text-muted">{r.spec.cron}</Mono></span>], ['Next runs', r.spec.enabled ? <ul key="n">{r.schedule.nextRuns.map((n) => <li key={n}>{utc(n)}</li>)}</ul> : 'not scheduled']]} /></div></Card>
+        <Card><CardHead title="Rule" action={<Badge tone={r.spec.enabled ? 'good' : 'neutral'}>{r.spec.enabled ? 'Enabled' : 'Disabled'}</Badge>} /><div className="p-5"><Facts items={[['Selects', <span key="f" className="break-all">{filterWords(r.spec.filter).join('; ')}</span>], ['Destination', <Mono key="d" className="break-all">{r.destination}</Mono>], ['Schedule (UTC)', <span key="s">{r.schedule.description} <Mono className="text-muted">{r.spec.cron}</Mono></span>], ['Next runs', r.spec.enabled ? <ul key="n">{r.schedule.nextRuns.map((n) => <li key={n}>{utc(n)}</li>)}</ul> : 'not scheduled'], ['Malware scan', <MalwareScan key="m" pid={pid} owner={owner} />]]} /></div></Card>
         <Card><CardHead title="Versions" hint="Every save is kept" /><Load q={versions}>{(vs) => <Table label="Versions" className="max-h-80 overflow-y-auto"><thead><tr><Th>Version</Th><Th>Author</Th><Th>Selects</Th><Th><span className="sr-only">Restore</span></Th></tr></thead><tbody>{vs.map((v) => <tr key={v.version}><Td className="whitespace-nowrap">{v.version}{v.restoredFrom && <span className="block text-xs text-muted">from {v.restoredFrom}</span>}</Td><Td>{v.author}<span className="block text-xs text-muted"><When at={v.createdAt} /></span></Td><Td className="break-all">{v.spec.repository}<span className="block text-xs text-muted">{filterWords(v.spec.filter).join('; ')}, {v.spec.cron}</span></Td>
           <Td>{v.version === r.version ? <Badge tone="good">Current</Badge> : editRules && <Confirm title={`Restore version ${v.version}?`} text={<p>It is saved again, as a new version.</p>} action="Restore" trigger={(o) => <Button size="sm" variant="outline" onClick={o} aria-label={`Restore version ${v.version}`}>Restore</Button>} run={async () => { await call(api.POST('/projects/{projectId}/rules/{ruleId}/versions/{version}/restore', { params: { path: { ...path, version: v.version } } })); toast(`Version ${v.version} was restored.`); await qc.invalidateQueries({ queryKey: ['p', pid] }) }} />}</Td></tr>)}</tbody></Table>}</Load></Card>
       </div>

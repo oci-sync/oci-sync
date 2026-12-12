@@ -1850,12 +1850,14 @@ components:
         high: {type: integer, format: int64}
     Pipeline:
       type: object
-      required: [cache, policy, signing, signImages]
+      required: [cache, policy, signing, signImages, malwareScan, malwareFailOpen]
       properties:
         cache: {$ref: '#/components/schemas/CacheSettings'}
         policy: {$ref: '#/components/schemas/Policy'}
         signing: {type: boolean, description: Whether a signing key is active}
         signImages: {type: boolean, description: Whether images are signed at all}
+        malwareScan: {type: boolean, description: 'Whether every image and chart is scanned for malware: OCISYNC_MALWARE_ENABLED of the builder'}
+        malwareFailOpen: {type: boolean, description: 'The project''s setting: what could not be scanned completely is pushed with a warning, instead of blocked'}
     SearchResult:
       type: object
       required: [kind, id, title, detail]
