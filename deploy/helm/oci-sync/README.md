@@ -14,11 +14,12 @@ deploy/helm/quickstart/quickstart.sh up
 kubectl -n oci-sync port-forward svc/oci-sync-api 8443:443
 ```
 
-`quickstart.sh` starts what OCI Sync needs in the namespace `oci-sync`: PostgreSQL,
-Zot as the internal registry and an LDAP directory, from
-[services.yaml](../quickstart/services.yaml). It makes their certificates, passwords and
-keys in `deploy/helm/quickstart/state`, installs this chart with
-[the quickstart's values](../quickstart/values.yaml), and prints the passwords. Their
+`quickstart.sh` is the minimal evaluation, like `docker compose up` in
+[deploy/compose](../../compose/README.md#try-it). It starts what OCI Sync needs in the
+namespace `oci-sync`, PostgreSQL and Zot as the internal registry, from
+[services.yaml](../quickstart/services.yaml), and nothing else. It makes their
+certificates, passwords and keys in `deploy/helm/quickstart/state`, installs this chart
+with [values-minimal.yaml](values-minimal.yaml), and prints the administrator's password. Their
 data is gone when a pod restarts, and the builder wants 2 GB of memory and a 50 GB
 volume. **None of it is for production.**
 
@@ -32,13 +33,20 @@ IMAGE=oci-sync:dev deploy/helm/quickstart/quickstart.sh up
 
 Then, at https://localhost:8443 (its CA: `deploy/helm/quickstart/state/ca.pem`):
 
-1. Sign in as `breakglass`. Under Platform → Signing and trust, **turn signing off**:
-   the quickstart has no key service.
+1. Sign in as `admin`, the only account: there is no directory.
 2. Platform → Source registries: add `docker.io`, without sign-in, direct.
-3. Platform → Projects: create a project with `olivia` as owner and `rene` as its risk
-   manager.
-4. Sign in as `olivia`, allow the registry in the project's settings, and create a sync
-   rule, for example `library/alpine` with tags `^3\.20$`.
+3. Platform → Projects: create a project, with `admin` as owner.
+4. Allow the registry in the project's settings, and create a sync rule, for example
+   `library/alpine` with tags `^3\.20$`.
+
+Every switch to a service outside is off in `values-minimal.yaml`: `signing.enabled`,
+`auth.ldap.enabled`, `notifications.email.enabled`, `notifications.webhook.enabled`, and
+the reserved `auth.oidc.enabled` and `dependencyTrack.enabled`. So images are admitted
+unsigned, and the interface says so. Each switch, and what it needs, is in
+[the README](../../../README.md#switches); turning signing on later needs no migration,
+only `signing.enabled`, a key service and a backfill
+([how](../../../README.md#without-signing)). With your own PostgreSQL instead of the
+quickstart's, change the two places its comments name.
 
 The builder first downloads about 4 GB of vulnerability databases; the first scan waits
 for them. `quickstart.sh down` removes everything but the builder's volume.
@@ -52,10 +60,13 @@ least the chart needs, with Secrets of the default names (`oci-sync-migrate`,
 
 ```yaml
 registryHost: registry.internal
-ldap:
-  url: ldaps://ldap.corp.example
-  bindDN: cn=oci-sync,ou=services,dc=corp,dc=example
-  baseDN: ou=people,dc=corp,dc=example
+auth:
+  ldap:
+    enabled: true
+    url: ldaps://ldap.corp.example
+    bindDN: cn=oci-sync,ou=services,dc=corp,dc=example
+    baseDN: ou=people,dc=corp,dc=example
+api: {secretKeys: [DATABASE_URL, LDAP_BIND_PASSWORD, HPKE_PUBLIC_KEY]}
 proxy: {url: "http://proxy.corp.example:3128"}
 networkPolicy:
   postgres: {to: [{ipBlock: {cidr: 10.0.0.5/32}}], ports: [5432]}
@@ -69,6 +80,10 @@ helm install oci-sync oci://ghcr.io/oci-sync/charts/oci-sync --version <version>
 ```
 
 Every value is explained in [values.yaml](values.yaml), and the schema refuses a typo.
+A switch that is on without what it needs, or a service's values without its switch,
+are refused before anything is installed. Values of earlier versions: `ldap` is now
+`auth.ldap`, `smtp` is `notifications.email`, and each needs `enabled: true`, as does
+`signing` with a key service.
 
 ## What it deploys
 

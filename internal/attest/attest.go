@@ -68,7 +68,10 @@ type Subject struct {
 type Predicate struct {
 	// Admitted is true when every gate passed. A cluster needs only this, once
 	// the signature verifies.
-	Admitted bool       `json:"admitted"`
+	Admitted bool `json:"admitted"`
+	// Signed is false when it was issued while signing was off (US-C2): it is
+	// then attached with no signature, and proves nothing to a cluster.
+	Signed   bool       `json:"signed"`
 	Image    Image      `json:"image"`
 	Project  Project    `json:"project"`
 	Rule     Rule       `json:"rule"`
@@ -283,7 +286,9 @@ func Due(c Current, n Next, now time.Time, lifetime time.Duration) (bool, string
 		return true, "it is admitted again"
 	case n.Admitted && !sameSet(c.Risks, n.Risks):
 		return true, "the accepted risks it relies on changed"
-	case n.Admitted && c.Key != n.Key:
+	case n.Admitted && c.Key == uuid.Nil && n.Key != uuid.Nil:
+		return true, "signing was turned on"
+	case n.Admitted && c.Key != n.Key && n.Key != uuid.Nil:
 		return true, "the signing key was rotated"
 	case n.Admitted && !now.Before(c.ValidUntil.Add(-RenewBefore(lifetime))) && n.ValidUntil.After(c.ValidUntil):
 		return true, "renewed before it expires"

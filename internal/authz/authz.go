@@ -20,6 +20,10 @@ type Principal struct {
 	DisplayName string
 	Method      string // session, token or break-glass
 	Local       bool   // the break-glass account, also when it uses a token
+	// Evaluation is the local account while no directory is configured: the
+	// only person there is. It is risk manager of every project, and may
+	// decide on its own requests.
+	Evaluation  bool
 	Admin       bool
 	Auditor     bool
 	Roles       map[uuid.UUID]Role
@@ -49,12 +53,13 @@ const (
 var Operations = map[string]Need{
 	"login": Public,
 
-	"logout":      SignedIn,
-	"getMe":       SignedIn,
-	"getSpec":     SignedIn,
-	"listTokens":  SignedIn,
-	"revokeToken": SignedIn,
-	"createToken": SessionOnly,
+	"logout":          SignedIn,
+	"getMe":           SignedIn,
+	"getSystemStatus": SignedIn, // the banner of evaluation mode is for everyone
+	"getSpec":         SignedIn,
+	"listTokens":      SignedIn,
+	"revokeToken":     SignedIn,
+	"createToken":     SessionOnly,
 
 	"listProjects": SignedIn, // returns only projects the caller can open
 	"getProject":   ProjectView,
@@ -155,6 +160,8 @@ var Operations = map[string]Need{
 	"setPullWindow":           PlatformAdmin,
 	"getSigning":              PlatformAdmin,
 	"setSigning":              PlatformAdmin,
+	"getSigningBackfill":      PlatformAdmin,
+	"startSigningBackfill":    PlatformAdmin,
 	"listRegistries":          PlatformAdmin,
 	"startRegistryTest":       PlatformAdmin,
 	"getRegistryTest":         PlatformAdmin,

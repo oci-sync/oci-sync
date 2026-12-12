@@ -92,6 +92,32 @@ KMS_REGION: {{ required "kms.region is required" .Values.kms.region | quote }}
 {{- end }}
 {{- end -}}
 
+{{- /* Every switch says what it needs, and needs its switch: refused before it is
+installed, rather than at the pods' start. */ -}}
+{{- define "oci-sync.switches" -}}
+{{- $v := .Values }}
+{{- $s := $v.signing }}
+{{- $service := or $s.vault.addr $s.awsKms $s.azure $s.pkcs11.enabled $s.keyFile.secret }}
+{{- if and $s.enabled (not $service) }}
+{{- fail "signing.enabled needs a key service: signing.vault.addr, awsKms, azure, pkcs11.enabled or keyFile.secret" }}
+{{- end }}
+{{- if and $service (not $s.enabled) }}
+{{- fail "signing has a key service, but signing.enabled is false: switch it on, or remove the key service" }}
+{{- end }}
+{{- $l := $v.auth.ldap }}
+{{- if and $l.enabled (not $l.url) }}{{ fail "auth.ldap.enabled needs auth.ldap.url" }}{{ end }}
+{{- if and $l.url (not $l.enabled) }}{{ fail "auth.ldap.url is set, but auth.ldap.enabled is false" }}{{ end }}
+{{- if ne (has "LDAP_BIND_PASSWORD" $v.api.secretKeys) (and $l.enabled true) }}
+{{- fail "api.secretKeys lists LDAP_BIND_PASSWORD exactly when auth.ldap.enabled is true" }}
+{{- end }}
+{{- $m := $v.notifications.email }}
+{{- if and $m.enabled (not $m.host) }}{{ fail "notifications.email.enabled needs notifications.email.host and from" }}{{ end }}
+{{- if and $m.host (not $m.enabled) }}{{ fail "notifications.email.host is set, but notifications.email.enabled is false" }}{{ end }}
+{{- if and (has "SMTP_PASSWORD" $v.builder.secretKeys) (not $m.enabled) }}
+{{- fail "builder.secretKeys lists SMTP_PASSWORD, but notifications.email.enabled is false" }}
+{{- end }}
+{{- end -}}
+
 {{- define "oci-sync.egress" -}}
 {{- range . }}
 {{- if .to }}

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useQueryClient } from '@tanstack/react-query'
-import { Boxes, Check, ChevronsUpDown, ClipboardCheck, Cog, FileCode2, History, KeyRound, LayoutDashboard, LayoutGrid, LogOut, Menu as MenuIcon, Monitor, Moon, Search, Settings2, ShieldCheck, Sun, Workflow } from 'lucide-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Boxes, Check, ChevronsUpDown, AlertTriangle, ClipboardCheck, Cog, FileCode2, History, KeyRound, LayoutDashboard, LayoutGrid, LogOut, Menu as MenuIcon, Monitor, Moon, Search, Settings2, ShieldCheck, Sun, Workflow } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { NavLink, Outlet, useLocation, useMatch, useNavigate } from 'react-router'
 import { Button } from '@/components/ui/button'
@@ -109,6 +109,19 @@ function User() {
   )
 }
 
+/** Evaluation mode is never out of sight: what is admitted then proves nothing to a cluster. */
+function EvaluationBanner() {
+  const admin = useAdmin()
+  const s = useQuery({ queryKey: ['system', 'status'], refetchInterval: 60_000, queryFn: () => call(api.GET('/system/status')) })
+  if (!s.data?.evaluationMode) return null
+  return (
+    <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t bg-medium-bg px-4 py-2 text-sm text-medium lg:px-6">
+      <AlertTriangle className="size-4 shrink-0" aria-hidden /><p className="font-medium">Evaluation mode: signing disabled, admitted images cannot be verified in production</p>
+      {admin && <NavLink to="/platform/signing" className="underline underline-offset-2">How to turn signing on</NavLink>}
+    </div>
+  )
+}
+
 export function Layout() {
   const [menu, setMenu] = useState(false)
   const [search, setSearch] = useState(false)
@@ -125,6 +138,7 @@ export function Layout() {
           <Button variant="ghost" size="icon" className="md:hidden" aria-label="Search" onClick={() => setSearch(true)}><Search /></Button>
           <User />
         </div>
+        <EvaluationBanner />
       </header>
       <div className="mx-auto flex max-w-[100rem]">
         <aside className="sticky top-16 hidden h-[calc(100dvh-4rem)] w-64 shrink-0 overflow-y-auto lg:block"><Nav /></aside>

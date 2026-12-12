@@ -33,7 +33,7 @@ type Attestation struct {
 	Admitted         bool
 	Risks            []uuid.UUID
 	Findings         []byte
-	KeyID            uuid.UUID
+	KeyID            *uuid.UUID
 	Manifest         string
 	Signature        string
 	Bundle           string
@@ -194,6 +194,9 @@ type PlatformSetting struct {
 	UnratedMedium      bool
 	Policy             []byte
 	SignImages         bool
+	EmailEnabled       bool
+	WebhooksEnabled    bool
+	BuilderStartedAt   *time.Time
 }
 
 type Project struct {
@@ -442,6 +445,21 @@ type Signature struct {
 	Signature   string
 	SignedAt    time.Time
 	MissingAt   *time.Time
+}
+
+type SigningBackfill struct {
+	ID          uuid.UUID
+	RequestedBy *uuid.UUID
+	KeyID       uuid.UUID
+	Status      string
+	Total       int32
+	Signed      int32
+	Attested    int32
+	Failed      int32
+	Message     string
+	CreatedAt   time.Time
+	StartedAt   *time.Time
+	FinishedAt  *time.Time
 }
 
 type SigningKey struct {

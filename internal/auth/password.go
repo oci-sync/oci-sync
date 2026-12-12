@@ -59,6 +59,13 @@ func verifyPassword(encoded, pw string) (bool, error) {
 
 // newSecret returns a random bearer secret and the hash that is stored. The
 // secret has 256 bits of entropy, so a plain SHA-256 is enough.
+// newPassword is a generated password: 160 bits, in 27 characters.
+func newPassword() string {
+	b := make([]byte, 20)
+	_, _ = rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
 func newSecret(prefix string) (secret string, hash []byte) {
 	b := make([]byte, 32)
 	_, _ = rand.Read(b) // never fails since Go 1.24

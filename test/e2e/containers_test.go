@@ -184,6 +184,11 @@ func (s *containers) breakglass(user, password string) {
 	}
 }
 
+func (s *containers) stop(role string) {
+	d := 40 * time.Second
+	must(s.t, s.c[role].Stop(s.ctx, &d))
+}
+
 func (s *containers) start(role string, env map[string]string) func() string {
 	r := s.platform(env, []string{role})
 	r.ExposedPorts = []string{"9090/tcp"}

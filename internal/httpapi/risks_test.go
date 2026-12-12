@@ -844,7 +844,7 @@ func TestNotifications(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sender := &notify.Sender{Store: b.store, Secrets: dec, Egress: (&egress.Factory{}).AllowLoopbackForTests(), Options: egress.Options{Direct: true, CA: ca}, Mail: m, From: "oci-sync@example.test"}
+	sender := &notify.Sender{Store: b.store, Secrets: dec, Egress: (&egress.Factory{}).AllowLoopbackForTests(), Options: egress.Options{Direct: true, CA: ca}, Mail: m, From: "oci-sync@example.test", Webhooks: true}
 	c, err := jobs.NewBuilder(b.store, nil, &jobs.Work{Notify: sender})
 	if err != nil {
 		t.Fatal(err)
@@ -992,14 +992,20 @@ func TestNotifications(t *testing.T) {
 		if err := strict.Send(context.Background(), row); err == nil || !strings.Contains(err.Error(), "not allowed") {
 			t.Errorf("an internal address was used: %v", err)
 		}
+		// Switched off, neither the mail server nor the webhook is contacted: it
+		// would answer 500.
 		strict = *sender
-		strict.Mail = nil
+		strict.Mail, strict.Webhooks = nil, false
 		mu.Lock()
-		status, redirect = 200, ""
+		status, redirect = 500, ""
 		mu.Unlock()
-		if err := strict.Send(context.Background(), row); err == nil || err.Error() != "email: no mail server is configured" {
-			t.Errorf("%v", err)
+		if err := strict.Send(context.Background(), row); err != nil {
+			t.Errorf("switched off: %v", err)
 		}
+		mu.Lock()
+		status = 200
+		mu.Unlock()
+		strict.Webhooks = true
 		if plain, err := notify.NewMail("127.0.0.1", n2(smtp.addr), "", "", false, ca); err != nil {
 			t.Error(err)
 		} else {

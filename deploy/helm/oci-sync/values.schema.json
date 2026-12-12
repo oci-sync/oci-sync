@@ -122,46 +122,75 @@
     }
    }
   },
-  "ldap": {
+  "auth": {
    "type": "object",
    "additionalProperties": false,
    "properties": {
-    "url": {
-     "type": "string",
-     "pattern": "^(ldaps?://.+)?$"
+    "admin": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "username": {
+       "type": "string",
+       "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+      }
+     }
     },
-    "bindDN": {
-     "type": "string"
+    "ldap": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      },
+      "url": {
+       "type": "string",
+       "pattern": "^(ldaps?://.+)?$"
+      },
+      "bindDN": {
+       "type": "string"
+      },
+      "baseDN": {
+       "type": "string"
+      },
+      "userFilter": {
+       "type": "string",
+       "pattern": "%s"
+      },
+      "usernameAttr": {
+       "type": "string"
+      },
+      "displayNameAttr": {
+       "type": "string"
+      },
+      "emailAttr": {
+       "type": "string"
+      },
+      "groupBaseDN": {
+       "type": "string"
+      },
+      "groupFilter": {
+       "type": "string",
+       "pattern": "%s"
+      },
+      "memberFilter": {
+       "type": "string",
+       "pattern": "%s"
+      },
+      "groupNameAttr": {
+       "type": "string"
+      }
+     }
     },
-    "baseDN": {
-     "type": "string"
-    },
-    "userFilter": {
-     "type": "string",
-     "pattern": "%s"
-    },
-    "usernameAttr": {
-     "type": "string"
-    },
-    "displayNameAttr": {
-     "type": "string"
-    },
-    "emailAttr": {
-     "type": "string"
-    },
-    "groupBaseDN": {
-     "type": "string"
-    },
-    "groupFilter": {
-     "type": "string",
-     "pattern": "%s"
-    },
-    "memberFilter": {
-     "type": "string",
-     "pattern": "%s"
-    },
-    "groupNameAttr": {
-     "type": "string"
+    "oidc": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "enabled": {
+       "const": false,
+       "description": "on the roadmap: not available yet"
+      }
+     }
     }
    }
   },
@@ -357,9 +386,14 @@
     "sbomFormats": {
      "type": "array",
      "uniqueItems": true,
-     "contains": {"const": "cyclonedx"},
+     "contains": {
+      "const": "cyclonedx"
+     },
      "items": {
-      "enum": ["cyclonedx", "spdx"]
+      "enum": [
+       "cyclonedx",
+       "spdx"
+      ]
      }
     }
    }
@@ -368,6 +402,18 @@
    "type": "object",
    "additionalProperties": false,
    "properties": {
+    "enabled": {
+     "type": "boolean"
+    },
+    "keyFile": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "secret": {
+       "type": "string"
+      }
+     }
+    },
     "vault": {
      "type": "object",
      "additionalProperties": false,
@@ -423,7 +469,10 @@
        "minItems": 1,
        "uniqueItems": true,
        "items": {
-        "enum": ["notation", "cosign"]
+        "enum": [
+         "notation",
+         "cosign"
+        ]
        }
       },
       "days": {
@@ -435,28 +484,56 @@
     }
    }
   },
-  "smtp": {
+  "notifications": {
    "type": "object",
    "additionalProperties": false,
    "properties": {
-    "host": {
-     "type": "string"
+    "email": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      },
+      "host": {
+       "type": "string"
+      },
+      "port": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "tls": {
+       "enum": [
+        "starttls",
+        "implicit"
+       ]
+      },
+      "from": {
+       "type": "string"
+      },
+      "user": {
+       "type": "string"
+      }
+     }
     },
-    "port": {
-     "type": "integer",
-     "minimum": 1
-    },
-    "tls": {
-     "enum": [
-      "starttls",
-      "implicit"
-     ]
-    },
-    "from": {
-     "type": "string"
-    },
-    "user": {
-     "type": "string"
+    "webhook": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      }
+     }
+    }
+   }
+  },
+  "dependencyTrack": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "enabled": {
+     "const": false,
+     "description": "on the roadmap: not available yet"
     }
    }
   },

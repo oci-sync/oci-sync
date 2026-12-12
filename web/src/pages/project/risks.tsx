@@ -102,7 +102,8 @@ function Whitelist({ entries, start }: { entries: S['RiskEntry'][]; start: strin
   }, [entries, text, st])
   const pg = usePage(rows)
   // The server decides; it refuses a manager's own request, and a second validation by the same one. They may still reject what they validated.
-  const waits = (e: S['RiskEntry']) => riskManager && !project?.archived && e.requester !== me.username && (e.status.startsWith('pending') || e.needsSecond)
+  // Without a directory, the one account decides alone, its own requests included.
+  const waits = (e: S['RiskEntry']) => riskManager && !project?.archived && (me.evaluation ? e.status.startsWith('pending') : e.requester !== me.username && (e.status.startsWith('pending') || e.needsSecond))
   const sel = useSelection(rows, (e) => e.id, waits)
   const toValidate = sel.list.filter((e) => !e.validators.includes(me.username))
   const [bulk, setBulk] = useState<'validate' | 'reject' | null>(null)
@@ -115,7 +116,7 @@ function Whitelist({ entries, start }: { entries: S['RiskEntry'][]; start: strin
       <tbody>{pg.rows.map((e) => {
         const n = daysUntil(e.assessment.expiresOn)
         // The server decides; it refuses a manager's own request.
-        const decide = riskManager && e.requester !== me.username
+        const decide = riskManager && (me.evaluation || e.requester !== me.username)
         return <tr key={e.id}>
           {riskManager && <Td><Pick s={sel} x={e} label={`${e.vuln} in ${e.package}, ${e.registry}/${e.repository}`} /></Td>}
           <Td><span className="flex flex-wrap items-center gap-1.5"><Link className="font-medium text-primary underline" to={`/p/${pid}/risks/${e.id}`}>{e.vuln}</Link><Severity s={e.severity} />{e.kev && <Kev />}{e.assessment.status && e.assessment.status !== 'affected' && <Badge tone="info">{word(e.assessment.status)}</Badge>}</span><span className="mt-1 line-clamp-2 max-w-sm text-muted">{e.assessment.justification}</span></Td>
@@ -146,7 +147,7 @@ export function RiskPage() {
   const pipe = usePipeline(pid)
   return <Load q={q}>{({ entry: e, assessments, decisions }) => {
     const pending = e.status.startsWith('pending')
-    const decide = riskManager && e.requester !== me.username
+    const decide = riskManager && (me.evaluation || e.requester !== me.username)
     return (
       <Page title={e.vuln} hint={`${e.registry}/${e.repository}, ${e.package} ${e.version}`} action={<>
         {contribute && (e.status === 'validated' || e.status === 'expired') && <Button variant="outline" onClick={() => setRenew(true)}>Renew</Button>}

@@ -41,9 +41,11 @@ secretsProvider: vault
 vault: {addr: "https://vault.corp.example:8200", tokenPath: /vault/token}
 proxy: {url: "http://proxy.corp.example:3128"}
 ca: {configMap: corp-ca, registry: r.pem, proxy: p.pem, ldap: l.pem, vault: v.pem, signVault: v.pem, maven: m.pem, smtp: s.pem}
-ldap: {url: "ldaps://ldap.corp.example", bindDN: "cn=svc", baseDN: "dc=corp"}
+auth:
+  admin: {username: breakglass}
+  ldap: {enabled: true, url: "ldaps://ldap.corp.example", bindDN: "cn=svc", baseDN: "dc=corp"}
 api:
-  secretKeys: [DATABASE_URL, LDAP_BIND_PASSWORD]
+  secretKeys: [DATABASE_URL, LDAP_BIND_PASSWORD, ADMIN_PASSWORD]
   trustedProxies: [10.1.0.0/16, 10.2.0.0/16]
   env: {TAG_TTL: 30m}
   extraEnv: [{name: HTTPS_PROXY, value: "http://proxy.corp.example:3128"}]
@@ -60,12 +62,16 @@ builder:
   persistence: {storageClass: fast}
   sbomFormats: [cyclonedx, spdx]
 signing:
+  enabled: true
+  keyFile: {secret: test-keys}
   vault: {addr: "https://vault.corp.example:8200", tokenPath: /vault/token}
   awsKms: true
   azure: true
   pkcs11: {enabled: true, image: "r/p11@sha256:b", module: /hsm/lib.so, pinSecret: pin, extraVolumes: [{name: hsm, emptyDir: {}}], extraVolumeMounts: [{name: hsm, mountPath: /hsm, readOnly: true}]}
   attestations: {formats: [notation, cosign], days: 7}
-smtp: {host: smtp.corp.example, from: oci-sync@corp.example, user: u}
+notifications:
+  email: {enabled: true, host: smtp.corp.example, from: oci-sync@corp.example, user: u}
+  webhook: {enabled: true}
 podMonitor: {enabled: true, labels: {release: prometheus}}
 prometheusRule: {enabled: true, labels: {release: prometheus}}
 priorityClassName: high
@@ -251,7 +257,7 @@ func TestEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	known := map[string]bool{"DATABASE_URL": true}
-	for _, m := range regexp.MustCompile(`(?:g|size|pem)\("([A-Z0-9_]+)"`).FindAllStringSubmatch(string(src), -1) {
+	for _, m := range regexp.MustCompile(`(?:g|\bon|size|pem)\("([A-Z0-9_]+)"`).FindAllStringSubmatch(string(src), -1) {
 		known[m[1]] = true
 	}
 	if len(known) < 60 {
@@ -283,22 +289,41 @@ func TestEnvironment(t *testing.T) {
 		}
 		return out
 	}
-	for k, v := range map[string]string{"OCISYNC_TRUSTED_PROXIES": "10.1.0.0/16,10.2.0.0/16", "OCISYNC_LDAP_CA_FILE": "/etc/oci-sync/ca/l.pem", "OCISYNC_TAG_TTL": "30m", "HTTPS_PROXY": "http://proxy.corp.example:3128", "OCISYNC_VAULT_TOKEN_PATH": "/vault/token", "OCISYNC_TLS_KEY": "/etc/oci-sync/tls/tls.key"} {
+	for k, v := range map[string]string{"OCISYNC_LDAP_ENABLED": "true", "OCISYNC_ADMIN_USERNAME": "breakglass", "OCISYNC_TRUSTED_PROXIES": "10.1.0.0/16,10.2.0.0/16", "OCISYNC_LDAP_CA_FILE": "/etc/oci-sync/ca/l.pem", "OCISYNC_TAG_TTL": "30m", "HTTPS_PROXY": "http://proxy.corp.example:3128", "OCISYNC_VAULT_TOKEN_PATH": "/vault/token", "OCISYNC_TLS_KEY": "/etc/oci-sync/tls/tls.key"} {
 		if got := env(r.api.Spec.Template)[k]; got != v {
 			t.Errorf("%s: %q", k, got)
 		}
 	}
 	for k, v := range map[string]string{"OCISYNC_SMTP_PORT": "587", "OCISYNC_MAX_IMAGE_GB": "40", "OCISYNC_WEBHOOKS_DIRECT": "true", "OCISYNC_SIGN_AWS_KMS": "true", "OCISYNC_SIGN_PKCS11_SOCKET": "/run/oci-sync-p11/p11.sock", "OCISYNC_REGISTRY_CA_FILE": "/etc/oci-sync/ca/r.pem",
-		"OCISYNC_ATTESTATION_FORMATS": "notation,cosign", "OCISYNC_ATTESTATION_DAYS": "7", "OCISYNC_SBOM_FORMATS": "cyclonedx,spdx"} {
+		"OCISYNC_ATTESTATION_FORMATS": "notation,cosign", "OCISYNC_ATTESTATION_DAYS": "7", "OCISYNC_SBOM_FORMATS": "cyclonedx,spdx",
+		"OCISYNC_SIGNING_ENABLED": "true", "OCISYNC_SIGN_KEY_DIR": "/etc/oci-sync/signing", "OCISYNC_EMAIL_ENABLED": "true", "OCISYNC_WEBHOOKS_ENABLED": "true"} {
 		if got := env(r.bld.Spec.Template)[k]; got != v {
 			t.Errorf("%s: %q", k, got)
 		}
 	}
-	// Without it nothing is set, not even empty.
-	for k := range env(load(t, base).bld.Spec.Template) {
+	// Without it nothing is set, not even empty, and every switch is off.
+	min := load(t, base)
+	for k := range env(min.bld.Spec.Template) {
 		if strings.Contains(k, "SIGN_") || strings.Contains(k, "SMTP") || strings.Contains(k, "PROXY") || strings.Contains(k, "CA_FILE") {
 			t.Errorf("%s is set without being asked for", k)
 		}
+	}
+	for k := range env(min.api.Spec.Template) {
+		if strings.HasPrefix(k, "OCISYNC_LDAP_") && k != "OCISYNC_LDAP_ENABLED" {
+			t.Errorf("%s is set without being asked for", k)
+		}
+	}
+	for k, v := range map[string]string{"OCISYNC_SIGNING_ENABLED": "false", "OCISYNC_EMAIL_ENABLED": "false", "OCISYNC_WEBHOOKS_ENABLED": "false"} {
+		if got := env(min.bld.Spec.Template)[k]; got != v {
+			t.Errorf("%s: %q", k, got)
+		}
+	}
+	if got := env(min.api.Spec.Template); got["OCISYNC_LDAP_ENABLED"] != "false" || got["OCISYNC_ADMIN_USERNAME"] != "admin" {
+		t.Errorf("api: %v", got)
+	}
+	if slices.ContainsFunc(min.bld.Spec.Template.Spec.Volumes, func(v corev1.Volume) bool { return v.Name == "signing-keys" }) ||
+		!slices.ContainsFunc(r.bld.Spec.Template.Spec.Containers[0].VolumeMounts, func(m corev1.VolumeMount) bool { return m.Name == "signing-keys" && m.ReadOnly }) {
+		t.Error("the key file Secret")
 	}
 	for n, p := range r.pods() { // the database may have a private CA as well
 		if !slices.ContainsFunc(p.Spec.Containers[0].VolumeMounts, func(m corev1.VolumeMount) bool { return m.MountPath == "/etc/oci-sync/ca" }) {
@@ -437,16 +462,29 @@ func TestRefusedValues(t *testing.T) {
 		"nothing":               "",
 		"a typo":                base + "apii: {replicas: 2}",
 		"a nested typo":         base + "api: {replica: 2}",
-		"a password as a value": base + "ldap: {bindPassword: x}",
+		"a password as a value": base + "auth: {ldap: {bindPassword: x}}",
 		"proxy with a password": base + `proxy: {url: "http://u:p@proxy:3128"}`,
-		"plain http vault":      base + "signing: {vault: {addr: 'http://vault', tokenPath: /t}}",
-		"vault without token":   base + "signing: {vault: {addr: 'https://vault'}}",
+		"plain http vault":      base + "signing: {enabled: true, vault: {addr: 'http://vault', tokenPath: /t}}",
+		"vault without token":   base + "signing: {enabled: true, vault: {addr: 'https://vault'}}",
+		"signing without keys":  base + "signing: {enabled: true}",
+		"keys without signing":  base + "signing: {vault: {addr: 'https://vault', tokenPath: /t}}",
+		"key file without it":   base + "signing: {keyFile: {secret: k}}",
+		"ldap without switch":   base + "auth: {ldap: {url: 'ldaps://l', bindDN: x, baseDN: x}}",
+		"ldap without url":      base + "auth: {ldap: {enabled: true}}",
+		"ldap without password": base + "auth: {ldap: {enabled: true, url: 'ldaps://l', bindDN: x, baseDN: x}}",
+		"password without ldap": base + "api: {secretKeys: [DATABASE_URL, HPKE_PUBLIC_KEY, LDAP_BIND_PASSWORD]}",
+		"smtp without switch":   base + "notifications: {email: {host: s, from: f}}",
+		"smtp password":         base + "builder: {secretKeys: [DATABASE_URL, SMTP_PASSWORD]}",
+		"oidc":                  base + "auth: {oidc: {enabled: true}}",
+		"dependency-track":      base + "dependencyTrack: {enabled: true}",
+		"the old ldap":          base + "ldap: {url: 'ldaps://l'}",
+		"the old smtp":          base + "smtp: {host: s}",
 		"provider":              base + "secretsProvider: plain",
 		"vault provider":        base + "secretsProvider: vault",
 		"kms provider":          base + "secretsProvider: awskms",
 		"digest":                base + "image: {digest: 'sha256:abc'}",
-		"ldap without bind":     base + "ldap: {url: 'ldaps://l', baseDN: x}",
-		"ldap filter":           base + "ldap: {userFilter: '(uid=x)'}",
+		"ldap without bind":     base + "auth: {ldap: {enabled: true, url: 'ldaps://l', baseDN: x}}\napi: {secretKeys: [DATABASE_URL, LDAP_BIND_PASSWORD]}",
+		"ldap filter":           base + "auth: {ldap: {userFilter: '(uid=x)'}}",
 		"no replicas":           base + "api: {replicas: 0}",
 		"ingress without tls":   base + "api: {ingress: {enabled: true}}",
 		"pkcs11 without image":  base + "signing: {pkcs11: {enabled: true, module: /m, pinSecret: p}}",
@@ -456,7 +494,7 @@ func TestRefusedValues(t *testing.T) {
 		"attestation days":      base + "signing: {attestations: {days: 365}}",
 		"spdx only":             base + "builder: {sbomFormats: [spdx]}",
 		"sbom format":           base + "builder: {sbomFormats: [cyclonedx, swid]}",
-		"smtp without sender":   base + "smtp: {host: s}",
+		"smtp without sender":   base + "notifications: {email: {enabled: true, host: s}}",
 		"role":                  base + "migrate: {appRole: 'x; DROP'}",
 		"empty peer":            strings.Replace(base, "{ipBlock: {cidr: 10.0.1.5/32}}", "{}", 1),
 		"no registry":           strings.Replace(base, "[{ipBlock: {cidr: 10.0.1.5/32}}]", "[]", 1),

@@ -41,27 +41,43 @@ ca:
   maven: ""
   smtp: ""
 
-ldap:
-  url: "" # ldaps://ldap.corp.example
-  bindDN: ""
-  baseDN: ""
-  userFilter: "(&(objectClass=person)(uid=%s))"
-  usernameAttr: uid
-  displayNameAttr: cn
-  emailAttr: mail
-  # Groups are off without a base DN. Active Directory: groupFilter
-  # "(&(objectClass=group)(cn=%s))", memberFilter, with nested groups,
-  # "(&(objectClass=group)(member:1.2.840.113556.1.4.1941:=%s))".
-  groupBaseDN: ""
-  groupFilter: "(&(objectClass=groupOfNames)(cn=%s))"
-  memberFilter: "(&(objectClass=groupOfNames)(member=%s))"
-  groupNameAttr: cn
+# Every service outside has its switch, off by default; an enabled one that lacks
+# what it needs stops OCI Sync at startup, and a disabled one is never contacted.
+# values-minimal.yaml has them all off: an evaluation.
+auth:
+  # The local administrator, made at the first start. Its password is the key
+  # ADMIN_PASSWORD of api.existingSecret, if api.secretKeys lists it; otherwise one
+  # is generated and shown once in the API's log.
+  admin:
+    username: admin
+  # Off: the local administrator is the only account, and decides alone; the
+  # audit log marks each decision as one of evaluation mode. On: list
+  # LDAP_BIND_PASSWORD in api.secretKeys.
+  ldap:
+    enabled: false
+    url: "" # ldaps://ldap.corp.example
+    bindDN: ""
+    baseDN: ""
+    userFilter: "(&(objectClass=person)(uid=%s))"
+    usernameAttr: uid
+    displayNameAttr: cn
+    emailAttr: mail
+    # Groups are off without a base DN. Active Directory: groupFilter
+    # "(&(objectClass=group)(cn=%s))", memberFilter, with nested groups,
+    # "(&(objectClass=group)(member:1.2.840.113556.1.4.1941:=%s))".
+    groupBaseDN: ""
+    groupFilter: "(&(objectClass=groupOfNames)(cn=%s))"
+    memberFilter: "(&(objectClass=groupOfNames)(member=%s))"
+    groupNameAttr: cn
+  oidc:
+    enabled: false # on the roadmap: not available yet
 
 api:
   replicas: 2
-  # Keys: DATABASE_URL, LDAP_BIND_PASSWORD, and HPKE_PUBLIC_KEY with hpke.
+  # Keys: DATABASE_URL, HPKE_PUBLIC_KEY with hpke, LDAP_BIND_PASSWORD with
+  # auth.ldap, and ADMIN_PASSWORD to choose the administrator's.
   existingSecret: oci-sync-api
-  secretKeys: [DATABASE_URL, LDAP_BIND_PASSWORD, HPKE_PUBLIC_KEY]
+  secretKeys: [DATABASE_URL, HPKE_PUBLIC_KEY]
   # A kubernetes.io/tls Secret. The API always serves TLS.
   tlsSecret: oci-sync-tls
   # Networks of your ingress controller, whose X-Forwarded-For is believed.
@@ -89,7 +105,7 @@ api:
 # One builder at a time: the cache belongs to it.
 builder:
   # Keys: DATABASE_URL, REGISTRY_USER and REGISTRY_PASSWORD with registryAuth basic,
-  # and HPKE_PRIVATE_KEY with hpke.
+  # HPKE_PRIVATE_KEY with hpke, and SMTP_PASSWORD for notifications.email.user.
   existingSecret: oci-sync-builder
   secretKeys: [DATABASE_URL, REGISTRY_USER, REGISTRY_PASSWORD, HPKE_PRIVATE_KEY]
   persistence:
@@ -113,7 +129,15 @@ builder:
   affinity: {}
 
 # Key services the builder signs with. Their private keys never leave them.
+# Off: what passes the gate, and its SBOM, VEX and admission attestation, is
+# pushed unsigned, marked "signed": false, and the interface says so. Turning it on
+# later needs no migration: a backfill signs what was admitted meanwhile.
 signing:
+  enabled: false
+  # For testing only: a Secret whose keys are PEM private keys, registered in the
+  # interface by key name. The key is in the cluster, not in a key service.
+  keyFile:
+    secret: ""
   vault:
     addr: "" # https://vault.corp.example:8200
     tokenPath: ""
@@ -134,12 +158,21 @@ signing:
     formats: [notation] # notation, cosign or both
     days: 30
 
-smtp:
-  host: ""
-  port: 587
-  tls: starttls # or implicit
-  from: ""
-  user: ""
+notifications:
+  email:
+    enabled: false
+    host: ""
+    port: 587
+    tls: starttls # or implicit
+    from: ""
+    user: ""
+  # Project webhooks: off, none is called.
+  webhook:
+    enabled: false
+
+# Export to Dependency-Track: on the roadmap, not available yet.
+dependencyTrack:
+  enabled: false
 
 # Applies migrations before every install and upgrade.
 migrate:

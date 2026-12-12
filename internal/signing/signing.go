@@ -33,6 +33,9 @@ const (
 	PKCS11 = "pkcs11"
 	AWSKMS = "awskms"
 	Azure  = "azurekv"
+	// File is a private key in a file the builder reads: for testing only, as
+	// the key then leaves no key service.
+	File = "file"
 )
 
 // Algorithm is what a key service is asked to do with a digest.
@@ -57,9 +60,11 @@ var refs = map[string]*regexp.Regexp{
 	AWSKMS: regexp.MustCompile(`^arn:aws(?:-[a-z]+)*:kms:[a-z0-9-]{1,32}:[0-9]{12}:(?:key|alias)/[A-Za-z0-9/_-]{1,256}$`),
 	// The host is fixed to Azure's own domains: tokens are sent there.
 	Azure: regexp.MustCompile(`^https://[a-zA-Z0-9-]{3,24}\.(?:vault\.azure\.net|managedhsm\.azure\.net|vault\.azure\.cn|vault\.usgovcloudapi\.net)/keys/[A-Za-z0-9-]{1,127}/[a-f0-9]{32}$`),
+	// A file name in the builder's key directory, never a path.
+	File: regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$`),
 }
 
-var examples = map[string]string{Vault: "transit/my-key@1", PKCS11: "token label/key label", AWSKMS: "arn:aws:kms:eu-west-1:123456789012:key/…", Azure: "https://name.vault.azure.net/keys/name/version"}
+var examples = map[string]string{Vault: "transit/my-key@1", PKCS11: "token label/key label", AWSKMS: "arn:aws:kms:eu-west-1:123456789012:key/…", Azure: "https://name.vault.azure.net/keys/name/version", File: "evaluation.key"}
 
 // CheckRef validates a key reference for its source.
 func CheckRef(source, ref string) error {

@@ -789,6 +789,30 @@ func (e SearchResultKind) Valid() bool {
 	}
 }
 
+// Defines values for SigningBackfillStatus.
+const (
+	SigningBackfillStatusDone    SigningBackfillStatus = "done"
+	SigningBackfillStatusFailed  SigningBackfillStatus = "failed"
+	SigningBackfillStatusQueued  SigningBackfillStatus = "queued"
+	SigningBackfillStatusRunning SigningBackfillStatus = "running"
+)
+
+// Valid indicates whether the value is a known member of the SigningBackfillStatus enum.
+func (e SigningBackfillStatus) Valid() bool {
+	switch e {
+	case SigningBackfillStatusDone:
+		return true
+	case SigningBackfillStatusFailed:
+		return true
+	case SigningBackfillStatusQueued:
+		return true
+	case SigningBackfillStatusRunning:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SigningKeyState.
 const (
 	SigningKeyStateActive     SigningKeyState = "active"
@@ -814,6 +838,7 @@ func (e SigningKeyState) Valid() bool {
 const (
 	Awskms  SigningSource = "awskms"
 	Azurekv SigningSource = "azurekv"
+	File    SigningSource = "file"
 	Pkcs11  SigningSource = "pkcs11"
 	Vault   SigningSource = "vault"
 )
@@ -824,6 +849,8 @@ func (e SigningSource) Valid() bool {
 	case Awskms:
 		return true
 	case Azurekv:
+		return true
+	case File:
 		return true
 	case Pkcs11:
 		return true
@@ -1349,6 +1376,9 @@ type ImageDetail struct {
 	// Unchecked Why a chart could not be checked for misconfigurations
 	Unchecked   *string       `json:"unchecked,omitempty"`
 	Unscannable []Unscannable `json:"unscannable"`
+
+	// Unsigned Where it was pushed with no signature of ours, while signing was off
+	Unsigned []UnsignedPush `json:"unsigned"`
 }
 
 // ImageDetailSboms defines model for ImageDetail.Sboms.
@@ -1407,7 +1437,10 @@ type LoginRequest struct {
 
 // Me defines model for Me.
 type Me struct {
-	DisplayName   string             `json:"displayName"`
+	DisplayName string `json:"displayName"`
+
+	// Evaluation The local account while no directory is configured: it acts alone, and decides on its own risk requests
+	Evaluation    bool               `json:"evaluation"`
 	Id            openapi_types.UUID `json:"id"`
 	PlatformRoles []PlatformRole     `json:"platformRoles"`
 	Projects      []ProjectAccess    `json:"projects"`
@@ -1967,6 +2000,40 @@ type Signing struct {
 	Enabled bool `json:"enabled"`
 }
 
+// SigningBackfill defines model for SigningBackfill.
+type SigningBackfill struct {
+	// Attested Unsigned attestations replaced by signed ones
+	Attested    int                `json:"attested"`
+	CreatedAt   time.Time          `json:"createdAt"`
+	Failed      int                `json:"failed"`
+	FinishedAt  *time.Time         `json:"finishedAt,omitempty"`
+	Id          openapi_types.UUID `json:"id"`
+	Message     string             `json:"message"`
+	RequestedBy *string            `json:"requestedBy,omitempty"`
+
+	// Signed Images signed
+	Signed    int                   `json:"signed"`
+	StartedAt *time.Time            `json:"startedAt,omitempty"`
+	Status    SigningBackfillStatus `json:"status"`
+
+	// Total Images and attestations to sign when it was started
+	Total int `json:"total"`
+}
+
+// SigningBackfillStatus defines model for SigningBackfill.Status.
+type SigningBackfillStatus string
+
+// SigningBackfillOverview defines model for SigningBackfillOverview.
+type SigningBackfillOverview struct {
+	Latest *SigningBackfill `json:"latest,omitempty"`
+
+	// UnsignedAttestations Current attestations issued while signing was off
+	UnsignedAttestations int `json:"unsignedAttestations"`
+
+	// UnsignedImages Images in the internal registry that no key of ours signed
+	UnsignedImages int `json:"unsignedImages"`
+}
+
 // SigningKey defines model for SigningKey.
 type SigningKey struct {
 	ActivatedAt *time.Time `json:"activatedAt,omitempty"`
@@ -1983,7 +2050,9 @@ type SigningKey struct {
 	Ref     string `json:"ref"`
 
 	// Signed Images in the internal registry that it signed
-	Signed   int64           `json:"signed"`
+	Signed int64 `json:"signed"`
+
+	// Source file: a key file in OCISYNC_SIGN_KEY_DIR, for testing only
 	Source   SigningSource   `json:"source"`
 	State    SigningKeyState `json:"state"`
 	Subject  string          `json:"subject"`
@@ -1998,7 +2067,7 @@ type SigningKey struct {
 // SigningKeyState defines model for SigningKey.State.
 type SigningKeyState string
 
-// SigningSource defines model for SigningSource.
+// SigningSource file: a key file in OCISYNC_SIGN_KEY_DIR, for testing only
 type SigningSource string
 
 // SigningTest defines model for SigningTest.
@@ -2016,8 +2085,10 @@ type SigningTestRequest struct {
 	// Chain PEM certificates, leaf first
 	Chain string `json:"chain"`
 
-	// Ref Where the key is. Vault: mount/key or mount/key@version. PKCS#11: token label/key label. AWS KMS: an ARN. Azure Key Vault: a key version URL.
-	Ref    string        `json:"ref"`
+	// Ref Where the key is. Vault: mount/key or mount/key@version. PKCS#11: token label/key label. AWS KMS: an ARN. Azure Key Vault: a key version URL. Key file: its name in OCISYNC_SIGN_KEY_DIR.
+	Ref string `json:"ref"`
+
+	// Source file: a key file in OCISYNC_SIGN_KEY_DIR, for testing only
 	Source SigningSource `json:"source"`
 }
 
@@ -2037,6 +2108,36 @@ type Suggestion struct {
 	Count   int    `json:"count"`
 	Example string `json:"example"`
 	Pattern string `json:"pattern"`
+}
+
+// SystemStatus defines model for SystemStatus.
+type SystemStatus struct {
+	// BuilderStartedAt When the builder last started and reported its switches. Absent before it ever did.
+	BuilderStartedAt *time.Time `json:"builderStartedAt,omitempty"`
+
+	// DependencyTrack Not available yet
+	DependencyTrack bool `json:"dependencyTrack"`
+
+	// Email OCISYNC_EMAIL_ENABLED of the builder
+	Email bool `json:"email"`
+
+	// EvaluationMode Signing is off: what is admitted is pushed unsigned, and cannot be verified in production
+	EvaluationMode bool `json:"evaluationMode"`
+
+	// Ldap OCISYNC_LDAP_ENABLED. Off
+	Ldap bool `json:"ldap"`
+
+	// Oidc Not available yet
+	Oidc bool `json:"oidc"`
+
+	// Signing OCISYNC_SIGNING_ENABLED of the builder
+	Signing bool `json:"signing"`
+
+	// SigningKeyActive A signing key is active. Signing on without one pushes nothing.
+	SigningKeyActive bool `json:"signingKeyActive"`
+
+	// Webhooks OCISYNC_WEBHOOKS_ENABLED of the builder
+	Webhooks bool `json:"webhooks"`
 }
 
 // TagList defines model for TagList.
@@ -2134,6 +2235,12 @@ type TrustTestRequest struct {
 type Unscannable struct {
 	Path   string `json:"path"`
 	Reason string `json:"reason"`
+}
+
+// UnsignedPush defines model for UnsignedPush.
+type UnsignedPush struct {
+	Destination string `json:"destination"`
+	Digest      string `json:"digest"`
 }
 
 // UpcomingRun defines model for UpcomingRun.
@@ -2306,6 +2413,8 @@ type UpdateRegistryJSONRequestBody = UpdateRegistryRequest
 type StartRegistryTestJSONRequestBody = RegistryTestRequest
 
 // SetSigningJSONRequestBody defines body for SetSigning for application/json ContentType.
+//
+// Deprecated: this type has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 type SetSigningJSONRequestBody = Signing
 
 // CreateSigningKeyJSONRequestBody defines body for CreateSigningKey for application/json ContentType.
@@ -2480,6 +2589,8 @@ type ServerInterface interface {
 	GetSigning(w http.ResponseWriter, r *http.Request)
 
 	// (PUT /platform/signing)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	SetSigning(w http.ResponseWriter, r *http.Request)
 
 	// (GET /platform/signing-keys)
@@ -2499,6 +2610,12 @@ type ServerInterface interface {
 
 	// (GET /platform/signing-tests/{testId})
 	GetSigningTest(w http.ResponseWriter, r *http.Request, testId openapi_types.UUID)
+
+	// (GET /platform/signing/backfill)
+	GetSigningBackfill(w http.ResponseWriter, r *http.Request)
+
+	// (POST /platform/signing/backfill)
+	StartSigningBackfill(w http.ResponseWriter, r *http.Request)
 
 	// (GET /platform/trust-export/{format})
 	ExportTrust(w http.ResponseWriter, r *http.Request, format string)
@@ -2685,6 +2802,9 @@ type ServerInterface interface {
 
 	// (GET /search)
 	Search(w http.ResponseWriter, r *http.Request, params SearchParams)
+
+	// (GET /system/status)
+	GetSystemStatus(w http.ResponseWriter, r *http.Request)
 }
 
 // Unimplemented server implementation that returns http.StatusNotImplemented for each endpoint.
@@ -2882,6 +3002,8 @@ func (_ Unimplemented) GetSigning(w http.ResponseWriter, r *http.Request) {
 }
 
 // (PUT /platform/signing)
+//
+// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (_ Unimplemented) SetSigning(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
@@ -2913,6 +3035,16 @@ func (_ Unimplemented) StartSigningTest(w http.ResponseWriter, r *http.Request) 
 
 // (GET /platform/signing-tests/{testId})
 func (_ Unimplemented) GetSigningTest(w http.ResponseWriter, r *http.Request, testId openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /platform/signing/backfill)
+func (_ Unimplemented) GetSigningBackfill(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /platform/signing/backfill)
+func (_ Unimplemented) StartSigningBackfill(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3224,6 +3356,11 @@ func (_ Unimplemented) BulkValidate(w http.ResponseWriter, r *http.Request) {
 
 // (GET /search)
 func (_ Unimplemented) Search(w http.ResponseWriter, r *http.Request, params SearchParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /system/status)
+func (_ Unimplemented) GetSystemStatus(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -4307,6 +4444,34 @@ func (siw *ServerInterfaceWrapper) GetSigningTest(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetSigningTest(w, r, testId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetSigningBackfill operation middleware
+func (siw *ServerInterfaceWrapper) GetSigningBackfill(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSigningBackfill(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartSigningBackfill operation middleware
+func (siw *ServerInterfaceWrapper) StartSigningBackfill(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartSigningBackfill(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6226,6 +6391,20 @@ func (siw *ServerInterfaceWrapper) Search(w http.ResponseWriter, r *http.Request
 	handler.ServeHTTP(w, r)
 }
 
+// GetSystemStatus operation middleware
+func (siw *ServerInterfaceWrapper) GetSystemStatus(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSystemStatus(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 type UnescapedCookieParamError struct {
 	ParamName string
 	Err       error
@@ -6347,6 +6526,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/openapi.yaml", wrapper.GetSpec)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/system/status", wrapper.GetSystemStatus)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/me", wrapper.GetMe)
@@ -6587,6 +6769,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/platform/signing", wrapper.SetSigning)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/platform/signing/backfill", wrapper.GetSigningBackfill)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/platform/signing/backfill", wrapper.StartSigningBackfill)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/projects/{projectId}/settings/registries", wrapper.ListRegistryChoices)
@@ -8354,6 +8542,82 @@ type GetSigningTestdefaultJSONResponse struct {
 }
 
 func (response GetSigningTestdefaultJSONResponse) VisitGetSigningTestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSigningBackfillRequestObject struct {
+}
+
+type GetSigningBackfillResponseObject interface {
+	VisitGetSigningBackfillResponse(w http.ResponseWriter) error
+}
+
+type GetSigningBackfill200JSONResponse SigningBackfillOverview
+
+func (response GetSigningBackfill200JSONResponse) VisitGetSigningBackfillResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSigningBackfilldefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetSigningBackfilldefaultJSONResponse) VisitGetSigningBackfillResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartSigningBackfillRequestObject struct {
+}
+
+type StartSigningBackfillResponseObject interface {
+	VisitStartSigningBackfillResponse(w http.ResponseWriter) error
+}
+
+type StartSigningBackfill202JSONResponse SigningBackfill
+
+func (response StartSigningBackfill202JSONResponse) VisitStartSigningBackfillResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartSigningBackfilldefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response StartSigningBackfilldefaultJSONResponse) VisitStartSigningBackfillResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -10768,6 +11032,44 @@ func (response SearchdefaultJSONResponse) VisitSearchResponse(w http.ResponseWri
 	return err
 }
 
+type GetSystemStatusRequestObject struct {
+}
+
+type GetSystemStatusResponseObject interface {
+	VisitGetSystemStatusResponse(w http.ResponseWriter) error
+}
+
+type GetSystemStatus200JSONResponse SystemStatus
+
+func (response GetSystemStatus200JSONResponse) VisitGetSystemStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSystemStatusdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetSystemStatusdefaultJSONResponse) VisitGetSystemStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 
@@ -10886,6 +11188,8 @@ type StrictServerInterface interface {
 	GetSigning(ctx context.Context, request GetSigningRequestObject) (GetSigningResponseObject, error)
 
 	// (PUT /platform/signing)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	SetSigning(ctx context.Context, request SetSigningRequestObject) (SetSigningResponseObject, error)
 
 	// (GET /platform/signing-keys)
@@ -10905,6 +11209,12 @@ type StrictServerInterface interface {
 
 	// (GET /platform/signing-tests/{testId})
 	GetSigningTest(ctx context.Context, request GetSigningTestRequestObject) (GetSigningTestResponseObject, error)
+
+	// (GET /platform/signing/backfill)
+	GetSigningBackfill(ctx context.Context, request GetSigningBackfillRequestObject) (GetSigningBackfillResponseObject, error)
+
+	// (POST /platform/signing/backfill)
+	StartSigningBackfill(ctx context.Context, request StartSigningBackfillRequestObject) (StartSigningBackfillResponseObject, error)
 
 	// (GET /platform/trust-export/{format})
 	ExportTrust(ctx context.Context, request ExportTrustRequestObject) (ExportTrustResponseObject, error)
@@ -11091,6 +11401,9 @@ type StrictServerInterface interface {
 
 	// (GET /search)
 	Search(ctx context.Context, request SearchRequestObject) (SearchResponseObject, error)
+
+	// (GET /system/status)
+	GetSystemStatus(ctx context.Context, request GetSystemStatusRequestObject) (GetSystemStatusResponseObject, error)
 }
 
 type StrictHandlerFunc func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error)
@@ -12337,6 +12650,54 @@ func (sh *strictHandler) GetSigningTest(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetSigningTestResponseObject); ok {
 		if err := validResponse.VisitGetSigningTestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetSigningBackfill operation middleware
+func (sh *strictHandler) GetSigningBackfill(w http.ResponseWriter, r *http.Request) {
+	var request GetSigningBackfillRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetSigningBackfill(ctx, request.(GetSigningBackfillRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetSigningBackfill")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetSigningBackfillResponseObject); ok {
+		if err := validResponse.VisitGetSigningBackfillResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StartSigningBackfill operation middleware
+func (sh *strictHandler) StartSigningBackfill(w http.ResponseWriter, r *http.Request) {
+	var request StartSigningBackfillRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.StartSigningBackfill(ctx, request.(StartSigningBackfillRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StartSigningBackfill")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StartSigningBackfillResponseObject); ok {
+		if err := validResponse.VisitStartSigningBackfillResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -14074,6 +14435,30 @@ func (sh *strictHandler) Search(w http.ResponseWriter, r *http.Request, params S
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SearchResponseObject); ok {
 		if err := validResponse.VisitSearchResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetSystemStatus operation middleware
+func (sh *strictHandler) GetSystemStatus(w http.ResponseWriter, r *http.Request) {
+	var request GetSystemStatusRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetSystemStatus(ctx, request.(GetSystemStatusRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetSystemStatus")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetSystemStatusResponseObject); ok {
+		if err := validResponse.VisitGetSystemStatusResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

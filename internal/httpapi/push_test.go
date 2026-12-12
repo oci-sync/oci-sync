@@ -31,6 +31,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
 
+	"ocisync/internal/attest"
 	"ocisync/internal/db/gen"
 	"ocisync/internal/egress"
 	"ocisync/internal/httpapi/oas"
@@ -1292,21 +1293,26 @@ func TestPushUnsigned(t *testing.T) {
 	l.up.image(t, "team/app", "1.0", img)
 	rule := l.create(l.spec("team/app", oas.Filter{}))
 	repo := l.dest("team/app")
+	// What the builder does when it starts with OCISYNC_SIGNING_ENABLED changed.
 	set := func(on bool) {
 		t.Helper()
-		if got := decode[oas.Signing](t, l.must(200, l.bg, "PUT", "/platform/signing", oas.Signing{Enabled: on})); got.Enabled != on {
-			t.Errorf("%+v", got)
+		l.mustOwnerExec(fmt.Sprintf("UPDATE platform_settings SET sign_images = %t", on))
+		if on {
+			if err := l.work.Pipeline.Resign(bg); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	if !decode[oas.Signing](t, l.must(200, l.bg, "GET", "/platform/signing", nil)).Enabled {
-		t.Fatal("signing is not on by default")
+		t.Fatal("signing is off, though the builder has it on")
 	}
+	// It is configured, not switched in the API.
+	l.refused(409, "configured", l.bg, "PUT", "/platform/signing", oas.Signing{Enabled: false})
 	l.must(403, l.olivia, "PUT", "/platform/signing", oas.Signing{Enabled: false})
 	l.must(403, l.olivia, "GET", "/platform/signing", nil)
 	set(false)
-	set(false) // twice is one change
-	if n := strings.Count(l.must(200, l.bg, "GET", "/platform/audit", nil).Body.String(), `"signing.set"`); n != 1 {
-		t.Errorf("%d audit entries", n)
+	if st := decode[oas.SystemStatus](t, l.must(200, l.olivia, "GET", "/system/status", nil)); !st.EvaluationMode || st.Signing || !st.SigningKeyActive {
+		t.Errorf("%+v", st)
 	}
 	if p := decode[oas.Pipeline](t, l.must(200, l.dave, "GET", "/projects/"+l.project+"/pipeline", nil)); p.SignImages || !p.Signing {
 		t.Errorf("%+v", p)
@@ -1560,5 +1566,99 @@ func TestPushOnZotWithOpenBao(t *testing.T) {
 	r, _ := reg.Repo(bg, l.dest("team/late"))
 	if d, err := r.Digest(bg, "1.0"); d != "" || err != nil {
 		t.Errorf("an unsigned image was tagged: %s %v", d, err)
+	}
+}
+
+// What was admitted while signing was off is attested unsigned and says so.
+// Once signing is on, a backfill signs it by digest, without pulling it again,
+// and issues its attestation again, signed; the unsigned one stays (US-C2).
+func TestBackfill(t *testing.T) {
+	l := newLine(t)
+	l.feeds()
+	img := scantest.Image(t, scantest.Alpine())
+	want := imgDigest(t, img)
+	l.up.image(t, "team/app", "1.0", img)
+	rule := l.create(l.spec("team/app", oas.Filter{}))
+	repo := l.dest("team/app")
+	l.mustOwnerExec("UPDATE platform_settings SET sign_images = false")
+	l.refused(409, "signing_off", l.bg, "POST", "/platform/signing/backfill", nil)
+	calls := l.calls()
+	l.is(l.sync(rule)["1.0"], "pushed", "")
+	if l.calls() != calls {
+		t.Error("something was signed while signing is off")
+	}
+
+	rows := l.attestations(repo, want)
+	if len(rows) != 1 || rows[0].KeyID != nil || rows[0].Signature != "" || rows[0].Bundle != "" || rows[0].Manifest == "" {
+		t.Fatalf("%+v", rows)
+	}
+	conforms(t, rows[0].Statement)
+	if st, err := attest.Unmarshal(rows[0].Statement); err != nil || st.Predicate.Signed || !st.Predicate.Admitted {
+		t.Errorf("%v %+v", err, st)
+	}
+	if refs := l.internal.referrers(t, repo, want); len(refs[attest.ArtifactType]) != 1 || len(refs[attest.BundleType]) != 0 || len(refs[sigType]) != 0 ||
+		len(refs["application/vnd.cyclonedx+json"]) != 1 {
+		t.Errorf("referrers %v", refs)
+	}
+	var id string
+	for _, i := range l.images() {
+		if i.Repository == "team/app" {
+			id = i.Id.String()
+		}
+	}
+	d := decode[oas.ImageDetail](t, l.must(200, l.olivia, "GET", "/projects/"+l.project+"/images/"+id, nil))
+	if len(d.Signatures) != 0 || len(d.Unsigned) != 1 || d.Unsigned[0].Digest != want {
+		t.Errorf("signatures %+v, unsigned %+v", d.Signatures, d.Unsigned)
+	}
+	over := decode[oas.SigningBackfillOverview](t, l.must(200, l.bg, "GET", "/platform/signing/backfill", nil))
+	if over.UnsignedImages != 1 || over.UnsignedAttestations != 1 || over.Latest != nil {
+		t.Errorf("%+v", over)
+	}
+	l.must(403, l.olivia, "GET", "/platform/signing/backfill", nil)
+	l.must(403, l.olivia, "POST", "/platform/signing/backfill", nil)
+
+	// The builder restarts with signing on.
+	l.mustOwnerExec("UPDATE platform_settings SET sign_images = true")
+	pulled := l.up.blobs()
+	b := decode[oas.SigningBackfill](t, l.must(202, l.bg, "POST", "/platform/signing/backfill", nil))
+	if b.Total != 2 || b.RequestedBy == nil || *b.RequestedBy != "breakglass" {
+		t.Errorf("%+v", b)
+	}
+	eventually(t, "the backfill", func() (int, bool) {
+		over = decode[oas.SigningBackfillOverview](t, l.must(200, l.bg, "GET", "/platform/signing/backfill", nil))
+		return 0, over.Latest != nil && (over.Latest.Status == "done" || over.Latest.Status == "failed")
+	})
+	// The hourly renewal may have signed the attestation first.
+	if b := over.Latest; b.Status != "done" || b.Signed != 1 || b.Attested > 1 || b.Failed != 0 || over.UnsignedImages != 0 || over.UnsignedAttestations != 0 {
+		t.Errorf("%+v %+v", over, *over.Latest)
+	}
+	if err := l.internal.admitted(t, repo, "1.0", l.ca, "first"); err != nil {
+		t.Error(err)
+	}
+	if l.up.blobs() != pulled {
+		t.Error("it was pulled again")
+	}
+	rows = l.attestations(repo, want)
+	key, _ := l.store.ActiveSigningKey(bg)
+	signed := slices.IndexFunc(rows, func(a gen.Attestation) bool { return a.SupersededAt == nil })
+	if len(rows) != 2 || signed < 0 || rows[signed].KeyID == nil || *rows[signed].KeyID != key.ID || rows[signed].Bundle == "" {
+		t.Fatalf("%+v", rows)
+	}
+	st, err := attest.Unmarshal(rows[signed].Statement)
+	if err != nil || !st.Predicate.Signed || st.Predicate.Supersedes == nil || st.Predicate.Supersedes.Reason != "signing was turned on" {
+		t.Errorf("%v %+v", err, st.Predicate)
+	}
+	if refs := l.internal.referrers(t, repo, want); len(refs[attest.ArtifactType]) != 2 || len(refs[attest.BundleType]) != 1 || len(refs[sigType]) != 1 {
+		t.Errorf("the unsigned attestation stays, and the signed one is added: %v", refs)
+	}
+	log := l.must(200, l.bg, "GET", "/platform/audit", nil).Body.String()
+	for _, a := range []string{`"signing.backfill_requested"`, `"signing.backfill_done"`} {
+		if !strings.Contains(log, a) {
+			t.Errorf("no %s in the audit log", a)
+		}
+	}
+	d = decode[oas.ImageDetail](t, l.must(200, l.olivia, "GET", "/projects/"+l.project+"/images/"+id, nil))
+	if len(d.Signatures) != 1 || len(d.Unsigned) != 0 {
+		t.Errorf("signatures %+v, unsigned %+v", d.Signatures, d.Unsigned)
 	}
 }

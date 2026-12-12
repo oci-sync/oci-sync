@@ -5,6 +5,7 @@ package config
 import (
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -19,8 +20,8 @@ func TestDocumented(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	known := map[string]bool{"DATABASE_URL": true}
-	for _, m := range regexp.MustCompile(`(?:\bg|size|pem)\("([A-Z0-9_]+)"`).FindAllStringSubmatch(string(src), -1) {
+	known := map[string]bool{"DATABASE_URL": true, "APP_PASSWORD": true}
+	for _, m := range regexp.MustCompile(`(?:\bg|\bon|size|pem)\("([A-Z0-9_]+)"`).FindAllStringSubmatch(string(src), -1) {
 		known[m[1]] = true
 	}
 	if len(known) < 60 {
@@ -96,5 +97,72 @@ func TestRegistryAuth(t *testing.T) {
 		if c.want == "" && got != "" || c.want != "" && !strings.Contains(got, c.want) {
 			t.Errorf("%+v: %q", c, got)
 		}
+	}
+}
+
+// Every service outside has a switch, off by default. Off, its settings are
+// refused rather than ignored; on, it must be configured (US-C2).
+func TestSwitches(t *testing.T) {
+	keys := t.TempDir()
+	for _, c := range []struct {
+		name string
+		role string
+		env  map[string]string
+		want string // in one line of the error; empty: no line mentions a switch
+		ok   func(*Config) bool
+	}{
+		{"all off", Builder, nil, "", func(c *Config) bool { return !c.Sign.Enabled && !c.Scan.Email && !c.Scan.Webhooks }},
+		{"a key service without signing", Builder, map[string]string{"SIGN_VAULT_ADDR": "https://bao:8200"}, "OCISYNC_SIGN_VAULT_ADDR: set, but OCISYNC_SIGNING_ENABLED is not true", nil},
+		{"signing without a key service", Builder, map[string]string{"SIGNING_ENABLED": "true"}, "needs a key service", nil},
+		{"signing with key files", Builder, map[string]string{"SIGNING_ENABLED": "true", "SIGN_KEY_DIR": keys}, "", func(c *Config) bool { return c.Sign.Enabled && c.Sign.KeyDir == keys }},
+		{"key files that are not there", Builder, map[string]string{"SIGNING_ENABLED": "true", "SIGN_KEY_DIR": keys + "/no"}, "OCISYNC_SIGN_KEY_DIR must be a directory", nil},
+		{"not a switch", Builder, map[string]string{"SIGNING_ENABLED": "yes"}, `OCISYNC_SIGNING_ENABLED must be true or false, not "yes"`, nil},
+		{"mail without email", Builder, map[string]string{"SMTP_HOST": "smtp", "SMTP_FROM": "a@b"}, "OCISYNC_SMTP_HOST, OCISYNC_SMTP_FROM: set, but OCISYNC_EMAIL_ENABLED", nil},
+		{"email without mail", Builder, map[string]string{"EMAIL_ENABLED": "true"}, "OCISYNC_EMAIL_ENABLED=true needs OCISYNC_SMTP_HOST", nil},
+		{"email", Builder, map[string]string{"EMAIL_ENABLED": "true", "SMTP_HOST": "smtp", "SMTP_FROM": "a@b"}, "", func(c *Config) bool { return c.Scan.Email && c.Scan.SMTPHost == "smtp" }},
+		{"webhook settings without webhooks", Builder, map[string]string{"WEBHOOKS_DIRECT": "true"}, "OCISYNC_WEBHOOKS_ENABLED is not true", nil},
+		{"webhooks", Builder, map[string]string{"WEBHOOKS_ENABLED": "true", "WEBHOOKS_DIRECT": "true"}, "", func(c *Config) bool { return c.Scan.Webhooks && c.Scan.WebhooksDirect }},
+		{"OIDC", Builder, map[string]string{"OIDC_ENABLED": "true"}, "OIDC sign-in is not available yet", nil},
+		{"Dependency-Track", API, map[string]string{"DEPENDENCY_TRACK_ENABLED": "true"}, "Dependency-Track is not available yet", nil},
+		{"no directory", API, nil, "", func(c *Config) bool { return c.LDAP == nil && c.Admin.Username == "admin" && c.Admin.Password == "" }},
+		{"a directory without LDAP", API, map[string]string{"LDAP_URL": "ldaps://ldap"}, "OCISYNC_LDAP_URL: set, but OCISYNC_LDAP_ENABLED is not true", nil},
+		{"LDAP without a directory", API, map[string]string{"LDAP_ENABLED": "true"}, "OCISYNC_LDAP_ENABLED=true needs OCISYNC_LDAP_URL", nil},
+		{"LDAP", API, map[string]string{"LDAP_ENABLED": "true", "LDAP_URL": "ldaps://ldap", "LDAP_BIND_DN": "cn=x", "LDAP_BIND_PASSWORD": "p", "LDAP_BASE_DN": "dc=x"}, "",
+			func(c *Config) bool { return c.LDAP != nil && c.LDAP.URL == "ldaps://ldap" }},
+		{"a short admin password", API, map[string]string{"ADMIN_PASSWORD": "short"}, "OCISYNC_ADMIN_PASSWORD needs at least 16 characters", nil},
+		{"an admin", API, map[string]string{"ADMIN_USERNAME": " Root ", "ADMIN_PASSWORD": "a-long-enough-password"}, "",
+			func(c *Config) bool {
+				return c.Admin.Username == "root" && c.Admin.Password == "a-long-enough-password"
+			}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("OCISYNC_DATABASE_URL", "postgres://x")
+			t.Setenv("OCISYNC_REGISTRY_USER", "u")
+			t.Setenv("OCISYNC_REGISTRY_PASSWORD", "p")
+			t.Setenv("OCISYNC_HPKE_PUBLIC_KEY", "pub")
+			t.Setenv("OCISYNC_HPKE_PRIVATE_KEY", "")
+			t.Setenv("OCISYNC_INSECURE_HTTP", "true")
+			if c.role == Builder {
+				t.Setenv("OCISYNC_HPKE_PUBLIC_KEY", "")
+				t.Setenv("OCISYNC_HPKE_PRIVATE_KEY", "priv")
+			}
+			for k, v := range c.env {
+				t.Setenv("OCISYNC_"+k, v)
+			}
+			cfg, err := Load(c.role)
+			var got []string
+			if err != nil {
+				got = strings.Split(err.Error(), "\n")
+			}
+			if c.want == "" && err != nil {
+				t.Fatalf("%v", err)
+			}
+			if c.want != "" && !slices.ContainsFunc(got, func(l string) bool { return strings.Contains(l, c.want) }) {
+				t.Fatalf("got %q, want a line with %q", got, c.want)
+			}
+			if c.ok != nil && !c.ok(cfg) {
+				t.Errorf("%+v", cfg)
+			}
+		})
 	}
 }

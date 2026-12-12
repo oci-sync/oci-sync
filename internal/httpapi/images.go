@@ -48,7 +48,7 @@ func (s *server) GetImage(ctx context.Context, r oas.GetImageRequestObject) (oas
 	if err := json.Unmarshal(i.Unscannable, &out.Unscannable); err != nil {
 		return nil, err
 	}
-	if out.Signatures, err = s.signatures(ctx, r.ProjectId, i); err != nil {
+	if out.Signatures, out.Unsigned, err = s.signatures(ctx, r.ProjectId, i); err != nil {
 		return nil, err
 	}
 	formats, err := s.Store.SBOMFormats(ctx, i.ID)

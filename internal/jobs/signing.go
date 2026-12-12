@@ -48,6 +48,27 @@ func (Resign) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{Queue: queueFeeds, MaxAttempts: 3, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: activeStates}}
 }
 
+// Backfill signs what was admitted while signing was off (US-C2).
+type Backfill struct {
+	BackfillID uuid.UUID `json:"backfillId"`
+}
+
+func (Backfill) Kind() string { return "signing_backfill" }
+func (Backfill) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{Queue: queueFeeds, MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: activeStates}}
+}
+
+type backfillWorker struct {
+	river.WorkerDefaults[Backfill]
+	p *pipeline.Pipeline
+}
+
+func (w *backfillWorker) Timeout(*river.Job[Backfill]) time.Duration { return 12 * time.Hour }
+
+func (w *backfillWorker) Work(ctx context.Context, job *river.Job[Backfill]) error {
+	return w.p.Backfill(ctx, job.Args.BackfillID)
+}
+
 // Reattest renews admission attestations before they expire, and replaces
 // those whose decision changed.
 type Reattest struct{}

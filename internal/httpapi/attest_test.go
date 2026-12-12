@@ -156,7 +156,7 @@ func TestAttestations(t *testing.T) {
 	first := rows[0]
 	key, _ := l.store.ActiveSigningKey(bg)
 	expiry := in(20).Time.AddDate(0, 0, 1) // the end of the risk's last day: sooner than 30 days
-	if !first.Admitted || first.KeyID != key.ID || len(first.Risks) != 1 || first.Risks[0].String() != riskID || !first.ValidUntil.Equal(expiry) ||
+	if !first.Admitted || first.KeyID == nil || *first.KeyID != key.ID || len(first.Risks) != 1 || first.Risks[0].String() != riskID || !first.ValidUntil.Equal(expiry) ||
 		first.Manifest != refs[attest.ArtifactType][0].Digest.String() || first.Bundle != refs[attest.BundleType][0].Digest.String() {
 		t.Errorf("%+v", first)
 	}

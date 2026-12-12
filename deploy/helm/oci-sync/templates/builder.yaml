@@ -103,6 +103,8 @@ spec:
             {{- $_ := set $env "REGISTRY_CA_FILE" (include "oci-sync.caPath" .Values.ca.registry) }}
             {{- $_ := set $env "MAVEN_CA_FILE" (include "oci-sync.caPath" .Values.ca.maven) }}
             {{- with .Values.signing }}
+            {{- $_ := set $env "SIGNING_ENABLED" (ternary "true" "false" .enabled) }}
+            {{- if .keyFile.secret }}{{ $_ := set $env "SIGN_KEY_DIR" "/etc/oci-sync/signing" }}{{ end }}
             {{- if .vault.addr }}
             {{- $_ := set $env "SIGN_VAULT_ADDR" .vault.addr }}
             {{- $_ := set $env "SIGN_VAULT_TOKEN_PATH" (required "signing.vault.tokenPath is required" .vault.tokenPath) }}
@@ -114,12 +116,14 @@ spec:
             {{- $_ := set $env "ATTESTATION_FORMATS" (join "," .attestations.formats) }}
             {{- $_ := set $env "ATTESTATION_DAYS" (int .attestations.days) }}
             {{- end }}
-            {{- with .Values.smtp }}
-            {{- if .host }}
+            {{- $_ := set $env "WEBHOOKS_ENABLED" (ternary "true" "false" .Values.notifications.webhook.enabled) }}
+            {{- with .Values.notifications.email }}
+            {{- $_ := set $env "EMAIL_ENABLED" (ternary "true" "false" .enabled) }}
+            {{- if .enabled }}
             {{- $_ := set $env "SMTP_HOST" .host }}
             {{- $_ := set $env "SMTP_PORT" (int .port) }}
             {{- $_ := set $env "SMTP_TLS" .tls }}
-            {{- $_ := set $env "SMTP_FROM" (required "smtp.from is required" .from) }}
+            {{- $_ := set $env "SMTP_FROM" (required "notifications.email.from is required" .from) }}
             {{- $_ := set $env "SMTP_USER" .user }}
             {{- $_ := set $env "SMTP_CA_FILE" (include "oci-sync.caPath" $.Values.ca.smtp) }}
             {{- end }}
@@ -140,6 +144,9 @@ spec:
             {{- if $p11.enabled }}
             - {name: p11-socket, mountPath: /run/oci-sync-p11}
             {{- end }}
+            {{- if .Values.signing.keyFile.secret }}
+            - {name: signing-keys, mountPath: /etc/oci-sync/signing, readOnly: true}
+            {{- end }}
             {{- if .Values.ca.configMap }}
             - {name: ca, mountPath: /etc/oci-sync/ca, readOnly: true}
             {{- end }}
@@ -155,6 +162,10 @@ spec:
         {{- if .Values.ca.configMap }}
         - name: ca
           configMap: {name: {{ .Values.ca.configMap }}}
+        {{- end }}
+        {{- with .Values.signing.keyFile.secret }}
+        - name: signing-keys
+          secret: {secretName: {{ . }}, defaultMode: 0440}
         {{- end }}
         {{- if $p11.enabled }}
         - name: p11-socket

@@ -101,7 +101,8 @@ func needy(fs []scan.Finding) []scan.Finding {
 
 // attested reports whether an image has an attestation that admits it, is
 // signed with the active key in the formats configured now, is valid, and is
-// in the registry.
+// in the registry. While signing is off, an unsigned one will do, and so does
+// a signed one that is still valid.
 func (p *Pipeline) attested(ctx context.Context, repo *target.Repo, pl *plan, d ocispec.Descriptor) (bool, error) {
 	if !p.Attest.on() {
 		return true, nil
@@ -112,7 +113,10 @@ func (p *Pipeline) attested(ctx context.Context, repo *target.Repo, pl *plan, d 
 	} else if err != nil {
 		return false, err
 	}
-	if !a.Admitted || a.KeyID != pl.key.ID || !time.Now().Before(a.ValidUntil) || p.Attest.Notation != (a.Manifest != "") || p.Attest.Cosign != (a.Bundle != "") {
+	if !a.Admitted || !time.Now().Before(a.ValidUntil) {
+		return false, nil
+	}
+	if pl.sign && (a.KeyID == nil || *a.KeyID != pl.key.ID || p.Attest.Notation != (a.Manifest != "") || p.Attest.Cosign != (a.Bundle != "")) {
 		return false, nil
 	}
 	for _, m := range []string{a.Manifest, a.Signature, a.Bundle, a.VexManifest, a.VexSignature, a.VexBundle} {
@@ -190,7 +194,8 @@ type issue struct {
 }
 
 // issue decides on vulnerabilities as things are now, signs, pushes and
-// records an attestation, and marks the one it replaces as superseded.
+// records an attestation, and marks the one it replaces as superseded. With no
+// keyring, signing is off: it is attached unsigned, and says so.
 func (p *Pipeline) issue(ctx context.Context, q *gen.Queries, repo *target.Repo, k *keyring, x issue) (bool, error) {
 	vulns, ids := decide(x.platforms, x.acc)
 	risks, rows, err := riskDetails(ctx, q, ids)
@@ -198,7 +203,12 @@ func (p *Pipeline) issue(ctx context.Context, q *gen.Queries, repo *target.Repo,
 		return false, err
 	}
 	now := time.Now().UTC().Truncate(time.Second)
-	_, certEnd := signing.Validity(k.chain)
+	var certEnd time.Time
+	var keyID *uuid.UUID
+	if k != nil {
+		_, certEnd = signing.Validity(k.chain)
+		keyID = &k.key.ID
+	}
 	valid := attest.ValidUntil(now, p.Attest.Lifetime, risks, certEnd)
 	if !valid.After(now.Add(time.Minute)) {
 		return false, refused{"failed", "an attestation would expire at once: an accepted risk or the signing certificate ends now"}
@@ -210,10 +220,11 @@ func (p *Pipeline) issue(ctx context.Context, q *gen.Queries, repo *target.Repo,
 		}
 	}
 	pred.Admitted = !slices.ContainsFunc(pred.Gates, func(g attest.Gate) bool { return !g.Passed })
+	pred.Signed = k != nil
 	reason := x.reason
 	if x.prev != nil && !x.always {
-		due, why := attest.Due(attest.Current{Admitted: x.prev.Admitted, Risks: x.prev.Risks, Key: x.prev.KeyID, ValidUntil: x.prev.ValidUntil},
-			attest.Next{Admitted: pred.Admitted, Risks: ids, Key: k.key.ID, ValidUntil: valid}, now, p.Attest.Lifetime)
+		due, why := attest.Due(attest.Current{Admitted: x.prev.Admitted, Risks: x.prev.Risks, Key: orNil(x.prev.KeyID), ValidUntil: x.prev.ValidUntil},
+			attest.Next{Admitted: pred.Admitted, Risks: ids, Key: orNil(keyID), ValidUntil: valid}, now, p.Attest.Lifetime)
 		if !due {
 			return false, nil
 		}
@@ -275,15 +286,25 @@ func (p *Pipeline) issue(ctx context.Context, q *gen.Queries, repo *target.Repo,
 	}
 	_, err = q.AddAttestation(ctx, gen.AddAttestationParams{ProjectID: x.project, RegistryID: x.registry, Repository: x.repository, Destination: x.dest,
 		Subject: x.subject.Digest.String(), Statement: raw, StatementDigest: digest.FromBytes(raw).String(), Admitted: pred.Admitted, Risks: ids,
-		Findings: findings, KeyID: k.key.ID, Manifest: got.Statement, Signature: got.Signature, Bundle: got.Bundle, IssuedAt: now, ValidUntil: valid, Supersedes: supersedes,
+		Findings: findings, KeyID: keyID, Manifest: got.Statement, Signature: got.Signature, Bundle: got.Bundle, IssuedAt: now, ValidUntil: valid, Supersedes: supersedes,
 		VexManifest: vexGot.Statement, VexSignature: vexGot.Signature, VexBundle: vexGot.Bundle})
 	return err == nil, err
 }
 
+func orNil(id *uuid.UUID) uuid.UUID {
+	if id == nil {
+		return uuid.Nil
+	}
+	return *id
+}
+
 // sign prepares an in-toto statement in the configured formats, to expire
-// when the attestation does.
+// when the attestation does. With no keyring, it is left unsigned.
 func (p *Pipeline) sign(ctx context.Context, k *keyring, raw []byte, now, valid time.Time) (target.Attestation, error) {
-	a := target.Attestation{Statement: raw, Issued: now}
+	a := target.Attestation{Statement: raw, Issued: now, Unsigned: k == nil}
+	if k == nil {
+		return a, nil
+	}
 	if p.Attest.Cosign {
 		sig, err := p.Signers.SignDSSE(ctx, k.signing, attest.PayloadType, raw)
 		if err != nil {
@@ -392,24 +413,11 @@ func policyOf(risk []byte, trust string, names []string) attest.Policy {
 
 // Reattest renews attestations before they expire, and replaces them when what
 // they say changed: an accepted risk expired or was revoked or renewed, or the
-// key was rotated. Images that left the internal registry are left alone, and
-// so is everything while signing is off: attestations then simply expire.
+// key was rotated. Images that left the internal registry are left alone.
+// While signing is off they are renewed unsigned.
 func (p *Pipeline) Reattest(ctx context.Context) error {
-	if !p.Attest.on() {
-		return nil
-	}
-	set, err := p.Store.PlatformSettings(ctx)
-	if err != nil || !set.SignImages {
-		return err
-	}
-	key, err := p.Store.ActiveSigningKey(ctx)
-	if db.IsNotFound(err) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	k, err := p.keyring(key)
-	if err != nil {
+	k, ok, err := p.attestKeyring(ctx)
+	if err != nil || !ok {
 		return err
 	}
 	after := gen.AttestationsToCheckParams{}
@@ -424,7 +432,7 @@ func (p *Pipeline) Reattest(ctx context.Context) error {
 		}
 		for _, r := range rows {
 			after.AfterDestination, after.AfterSubject = r.Destination, r.Subject
-			err := p.reattest(ctx, k, r.Destination, r.Subject)
+			_, err := p.reattest(ctx, k, r.Destination, r.Subject)
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -443,19 +451,41 @@ func (p *Pipeline) Reattest(ctx context.Context) error {
 	return nil
 }
 
-func (p *Pipeline) reattest(ctx context.Context, k *keyring, dest, subject string) error {
+// attestKeyring is what attestations are signed with now: none while signing
+// is off. Not ok: nothing is attested, or signing is on and no key is active.
+func (p *Pipeline) attestKeyring(ctx context.Context) (*keyring, bool, error) {
+	if !p.Attest.on() {
+		return nil, false, nil
+	}
+	set, err := p.Store.PlatformSettings(ctx)
+	if err != nil || !set.SignImages {
+		return nil, err == nil, err
+	}
+	key, err := p.Store.ActiveSigningKey(ctx)
+	if db.IsNotFound(err) {
+		return nil, false, nil
+	} else if err != nil {
+		return nil, false, err
+	}
+	k, err := p.keyring(key)
+	return k, err == nil, err
+}
+
+// reattest issues an image's attestation again when attest.Due says so. It
+// reports whether it did.
+func (p *Pipeline) reattest(ctx context.Context, k *keyring, dest, subject string) (issued bool, err error) {
 	repo, err := p.Target.Repo(ctx, dest)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return p.Store.InTxRaw(ctx, func(_ pgx.Tx, q *gen.Queries) error {
+	err = p.Store.InTxRaw(ctx, func(_ pgx.Tx, q *gen.Queries) error {
 		if err := q.LockSigningShared(ctx); err != nil {
 			return err
 		}
-		if set, err := q.PlatformSettings(ctx); err != nil || !set.SignImages {
+		if set, err := q.PlatformSettings(ctx); err != nil || set.SignImages != (k != nil) {
 			return errRotated
 		}
-		if a, err := q.ActiveSigningKey(ctx); err != nil || a.ID != k.key.ID {
+		if a, err := q.ActiveSigningKey(ctx); k != nil && (err != nil || a.ID != k.key.ID) {
 			return errRotated
 		}
 		cur, err := q.LockCurrentAttestation(ctx, gen.LockCurrentAttestationParams{Destination: dest, Subject: subject})
@@ -485,8 +515,9 @@ func (p *Pipeline) reattest(ctx context.Context, k *keyring, dest, subject strin
 		if err != nil {
 			return err
 		}
-		_, err = p.issue(ctx, q, repo, k, issue{project: cur.ProjectID, registry: cur.RegistryID, repository: cur.Repository, dest: dest,
+		issued, err = p.issue(ctx, q, repo, k, issue{project: cur.ProjectID, registry: cur.RegistryID, repository: cur.Repository, dest: dest,
 			subject: d, pred: st.Predicate, platforms: plats, acc: acc, prev: &cur})
 		return err
 	})
+	return issued, err
 }

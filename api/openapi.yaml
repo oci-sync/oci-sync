@@ -38,6 +38,14 @@ paths:
       responses:
         '200': {description: The specification of this API, content: {application/yaml: {schema: {type: string}}}}
         default: {$ref: '#/components/responses/Error'}
+  /system/status:
+    get:
+      tags: [auth]
+      operationId: getSystemStatus
+      description: Which services are switched on, as the API and the builder were started. Signing off is evaluation mode.
+      responses:
+        '200': {description: Status, content: {application/json: {schema: {$ref: '#/components/schemas/SystemStatus'}}}}
+        default: {$ref: '#/components/responses/Error'}
   /me:
     get:
       tags: [auth]
@@ -750,11 +758,31 @@ paths:
     put:
       tags: [platform]
       operationId: setSigning
+      deprecated: true
+      description: Refused with 409. Signing is switched in the builder's configuration, OCISYNC_SIGNING_ENABLED, and applies at its next start.
       requestBody:
         required: true
         content: {application/json: {schema: {$ref: '#/components/schemas/Signing'}}}
       responses:
         '200': {description: Setting, content: {application/json: {schema: {$ref: '#/components/schemas/Signing'}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /platform/signing/backfill:
+    get:
+      tags: [platform]
+      operationId: getSigningBackfill
+      description: The newest backfill, and what one would sign now.
+      responses:
+        '200': {description: Backfill, content: {application/json: {schema: {$ref: '#/components/schemas/SigningBackfillOverview'}}}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [platform]
+      operationId: startSigningBackfill
+      description: >-
+        Signs, with the active key, every image admitted while signing was off and still in the internal registry,
+        by its digest and without pulling it again, and issues their attestations again, signed. Older signatures
+        and attestations stay. One runs at a time; it is recorded in the audit log.
+      responses:
+        '202': {description: Queued, content: {application/json: {schema: {$ref: '#/components/schemas/SigningBackfill'}}}}
         default: {$ref: '#/components/responses/Error'}
   /projects/{projectId}/settings/registries:
     parameters: [{$ref: '#/components/parameters/ProjectId'}]
@@ -989,8 +1017,9 @@ components:
     ProjectRole: {type: string, enum: [owner, developer, read_only]}
     Me:
       type: object
-      required: [id, username, displayName, platformRoles, projects]
+      required: [id, username, displayName, platformRoles, projects, evaluation]
       properties:
+        evaluation: {type: boolean, description: 'The local account while no directory is configured: it acts alone, and decides on its own risk requests'}
         id: {type: string, format: uuid}
         username: {type: string}
         displayName: {type: string}
@@ -1422,7 +1451,7 @@ components:
       properties: {path: {type: string}, reason: {type: string}}
     ImageDetail:
       type: object
-      required: [id, repository, digest, platform, size, complete, reasons, findings, unscannable, misconfigurations, signatures, sboms]
+      required: [id, repository, digest, platform, size, complete, reasons, findings, unscannable, misconfigurations, signatures, unsigned, sboms]
       properties:
         id: {type: string, format: uuid}
         repository: {type: string}
@@ -1440,6 +1469,7 @@ components:
         misconfigurations: {type: array, items: {$ref: '#/components/schemas/Misconfiguration'}, description: Charts only. They never block.}
         unchecked: {type: string, description: Why a chart could not be checked for misconfigurations}
         signatures: {type: array, items: {$ref: '#/components/schemas/ImageSignature'}}
+        unsigned: {type: array, items: {$ref: '#/components/schemas/UnsignedPush'}, description: 'Where it was pushed with no signature of ours, while signing was off'}
         scannedAt: {type: string, format: date-time}
     Feed:
       type: object
@@ -1715,13 +1745,48 @@ components:
         route: {type: string, enum: [proxy, direct]}
         purposes: {type: array, items: {type: string}}
         basis: {type: string, enum: [observed, configured, documented], description: 'Seen in real use, read from the configuration, or known from the provider''s documentation'}
-    SigningSource: {type: string, enum: [vault, pkcs11, awskms, azurekv]}
+    SigningSource: {type: string, enum: [vault, pkcs11, awskms, azurekv, file], description: 'file: a key file in OCISYNC_SIGN_KEY_DIR, for testing only'}
+    SystemStatus:
+      type: object
+      required: [evaluationMode, signing, signingKeyActive, email, webhooks, ldap, oidc, dependencyTrack]
+      properties:
+        evaluationMode: {type: boolean, description: 'Signing is off: what is admitted is pushed unsigned, and cannot be verified in production'}
+        signing: {type: boolean, description: OCISYNC_SIGNING_ENABLED of the builder}
+        signingKeyActive: {type: boolean, description: A signing key is active. Signing on without one pushes nothing.}
+        email: {type: boolean, description: OCISYNC_EMAIL_ENABLED of the builder}
+        webhooks: {type: boolean, description: OCISYNC_WEBHOOKS_ENABLED of the builder}
+        ldap: {type: boolean, description: OCISYNC_LDAP_ENABLED. Off, the local administrator is the only account.}
+        oidc: {type: boolean, description: Not available yet}
+        dependencyTrack: {type: boolean, description: Not available yet}
+        builderStartedAt: {type: string, format: date-time, description: When the builder last started and reported its switches. Absent before it ever did.}
+    SigningBackfill:
+      type: object
+      required: [id, status, total, signed, attested, failed, message, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        status: {type: string, enum: [queued, running, done, failed]}
+        total: {type: integer, description: Images and attestations to sign when it was started}
+        signed: {type: integer, description: Images signed}
+        attested: {type: integer, description: Unsigned attestations replaced by signed ones}
+        failed: {type: integer}
+        message: {type: string}
+        requestedBy: {type: string}
+        createdAt: {type: string, format: date-time}
+        startedAt: {type: string, format: date-time}
+        finishedAt: {type: string, format: date-time}
+    SigningBackfillOverview:
+      type: object
+      required: [unsignedImages, unsignedAttestations]
+      properties:
+        latest: {$ref: '#/components/schemas/SigningBackfill'}
+        unsignedImages: {type: integer, description: Images in the internal registry that no key of ours signed}
+        unsignedAttestations: {type: integer, description: Current attestations issued while signing was off}
     SigningTestRequest:
       type: object
       required: [source, ref, chain]
       properties:
         source: {$ref: '#/components/schemas/SigningSource'}
-        ref: {type: string, minLength: 1, maxLength: 512, description: 'Where the key is. Vault: mount/key or mount/key@version. PKCS#11: token label/key label. AWS KMS: an ARN. Azure Key Vault: a key version URL.'}
+        ref: {type: string, minLength: 1, maxLength: 512, description: 'Where the key is. Vault: mount/key or mount/key@version. PKCS#11: token label/key label. AWS KMS: an ARN. Azure Key Vault: a key version URL. Key file: its name in OCISYNC_SIGN_KEY_DIR.'}
         chain: {type: string, minLength: 1, maxLength: 65536, description: 'PEM certificates, leaf first'}
     SigningTest:
       type: object
@@ -1845,6 +1910,10 @@ components:
         file: {type: string}
         resource: {type: string}
         message: {type: string}
+    UnsignedPush:
+      type: object
+      required: [destination, digest]
+      properties: {destination: {type: string}, digest: {type: string}}
     ImageSignature:
       type: object
       required: [destination, digest, key, keyState, signature, signedAt]

@@ -1,0 +1,45 @@
+# The minimal evaluation, like `docker compose up` in deploy/compose: OCI Sync,
+# PostgreSQL and a registry, nothing else. No key service, directory, mail or
+# webhooks; the local administrator is the only account. Not for production.
+#
+# As it is, it uses the PostgreSQL and Zot that ../quickstart/services.yaml runs in
+# the namespace oci-sync: ../quickstart/quickstart.sh up installs the chart with it.
+# With your own PostgreSQL, put its address in the DATABASE_URL of the Secrets and
+# in networkPolicy.postgres.to; with your own registry, in registryHost and
+# networkPolicy.registry.to.
+registryHost: zot.oci-sync.svc:5000
+ca: {configMap: quickstart-ca, registry: ca.pem}
+
+# Every switch to a service outside, off. Turn one on, with what it needs, and
+# upgrade: the README says what each needs. Signing needs no migration either: a
+# backfill under Platform → Signing and trust signs what was admitted meanwhile.
+signing:
+  enabled: false
+auth:
+  ldap: {enabled: false}
+  oidc: {enabled: false}
+notifications:
+  email: {enabled: false}
+  webhook: {enabled: false}
+dependencyTrack: {enabled: false}
+
+api:
+  replicas: 1
+  # ADMIN_PASSWORD chooses the administrator's password. Without it, the API logs
+  # a generated one, once.
+  secretKeys: [DATABASE_URL, HPKE_PUBLIC_KEY, ADMIN_PASSWORD]
+builder:
+  persistence: {size: 50Gi}
+  scanMemoryMB: 2048
+  resources:
+    requests: {cpu: 500m, memory: 2Gi}
+    limits: {memory: 10Gi}
+  # A test cluster has no corporate proxy.
+  env: {FEEDS_DIRECT: true, MAVEN_DIRECT: true}
+networkPolicy:
+  ingressFrom: [] # kubectl port-forward only
+  postgres: {to: [{podSelector: {matchLabels: {app.kubernetes.io/name: quickstart-postgres}}}], ports: [5432]}
+  registry: {to: [{podSelector: {matchLabels: {app.kubernetes.io/name: quickstart-zot}}}], ports: [5000]}
+  # Upstream registries and vulnerability databases, directly.
+  builderInternet: true
+podDisruptionBudget: {enabled: false}

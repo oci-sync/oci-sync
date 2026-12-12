@@ -31,13 +31,14 @@ var (
 
 // Written from the spec, independently of Operations.
 var expected = map[string][]string{
-	"login":       {"anonymous", "admin", "auditor", "riskmgr", "owner", "developer", "readonly", "nobody", "ownerToken"},
-	"logout":      {"admin", "auditor", "riskmgr", "owner", "developer", "readonly", "nobody", "ownerToken"},
-	"getMe":       {"admin", "auditor", "riskmgr", "owner", "developer", "readonly", "nobody", "ownerToken"},
-	"getSpec":     {"admin", "auditor", "riskmgr", "owner", "developer", "readonly", "nobody", "ownerToken"},
-	"listTokens":  {"admin", "auditor", "riskmgr", "owner", "developer", "readonly", "nobody", "ownerToken"},
-	"revokeToken": {"admin", "auditor", "riskmgr", "owner", "developer", "readonly", "nobody", "ownerToken"},
-	"createToken": {"admin", "auditor", "riskmgr", "owner", "developer", "readonly", "nobody"},
+	"login":           {"anonymous", "admin", "auditor", "riskmgr", "owner", "developer", "readonly", "nobody", "ownerToken"},
+	"logout":          {"admin", "auditor", "riskmgr", "owner", "developer", "readonly", "nobody", "ownerToken"},
+	"getMe":           {"admin", "auditor", "riskmgr", "owner", "developer", "readonly", "nobody", "ownerToken"},
+	"getSystemStatus": {"admin", "auditor", "riskmgr", "owner", "developer", "readonly", "nobody", "ownerToken"},
+	"getSpec":         {"admin", "auditor", "riskmgr", "owner", "developer", "readonly", "nobody", "ownerToken"},
+	"listTokens":      {"admin", "auditor", "riskmgr", "owner", "developer", "readonly", "nobody", "ownerToken"},
+	"revokeToken":     {"admin", "auditor", "riskmgr", "owner", "developer", "readonly", "nobody", "ownerToken"},
+	"createToken":     {"admin", "auditor", "riskmgr", "owner", "developer", "readonly", "nobody"},
 
 	"listProjects": {"admin", "auditor", "riskmgr", "owner", "developer", "readonly", "nobody", "ownerToken"},
 	"getProject":   {"admin", "auditor", "riskmgr", "owner", "developer", "readonly", "ownerToken"},
@@ -70,7 +71,7 @@ var expected = map[string][]string{
 	"listImages": view, "getImage": view, "getSBOM": view, "listPushes": view, "getDashboard": view, "getPipeline": view, "search": {"admin", "auditor", "riskmgr", "owner", "developer", "readonly", "nobody", "ownerToken"},
 	"listFeeds": {"admin"}, "updateFeed": {"admin"}, "refreshFeeds": {"admin"}, "getCache": {"admin"}, "updateCache": {"admin"}, "purgeCache": {"admin"},
 	"getFirewall": {"admin"}, "exportFirewall": {"admin"},
-	"getPullWindow": {"admin"}, "setPullWindow": {"admin"}, "getSigning": {"admin"}, "setSigning": {"admin"},
+	"getPullWindow": {"admin"}, "setPullWindow": {"admin"}, "getSigning": {"admin"}, "setSigning": {"admin"}, "getSigningBackfill": {"admin"}, "startSigningBackfill": {"admin"},
 	"startSigningTest": {"admin"}, "getSigningTest": {"admin"}, "listSigningKeys": {"admin"}, "createSigningKey": {"admin"}, "activateSigningKey": {"admin"}, "deleteSigningKey": {"admin"},
 	"startTrustTest": {"admin"}, "getTrustTest": {"admin"}, "listTrustPolicies": {"admin"}, "createTrustPolicy": {"admin"}, "updateTrustPolicy": {"admin"}, "deleteTrustPolicy": {"admin"}, "exportTrust": {"admin"},
 

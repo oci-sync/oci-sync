@@ -535,10 +535,10 @@ func TestEndToEnd(t *testing.T) {
 	s.run(owner, "migrate", "e2e_app") // as every upgrade does
 	s.breakglass("breakglass", adminPassword)
 	apiLog := s.start("api", env(M{"DATABASE_URL": s.databaseURL(false), "REGISTRY_HOST": s.internal().inside, "HPKE_PUBLIC_KEY": half("OCISYNC_HPKE_PUBLIC_KEY"), "TLS_CERT": in + "/tls.pem", "TLS_KEY": in + "/tls.key",
-		"LDAP_URL": s.ldapURL(), "LDAP_CA_FILE": in + "/ca.pem", "LDAP_BIND_DN": "cn=svc,ou=svc,dc=corp,dc=test", "LDAP_BIND_PASSWORD_FILE": in + "/ldap.pw", "LDAP_BASE_DN": "dc=corp,dc=test", "LDAP_USER_FILTER": "(&(objectClass=posixAccount)(uid=%s))"}))
+		"LDAP_ENABLED": true, "LDAP_URL": s.ldapURL(), "LDAP_CA_FILE": in + "/ca.pem", "LDAP_BIND_DN": "cn=svc,ou=svc,dc=corp,dc=test", "LDAP_BIND_PASSWORD_FILE": in + "/ldap.pw", "LDAP_BASE_DN": "dc=corp,dc=test", "LDAP_USER_FILTER": "(&(objectClass=posixAccount)(uid=%s))"}))
 	builderLog := s.start("builder", env(M{"DATABASE_URL": s.databaseURL(false), "REGISTRY_HOST": s.internal().inside, "HPKE_PRIVATE_KEY": private,
 		"REGISTRY_USER": "oci-sync", "REGISTRY_PASSWORD_FILE": in + "/registry.pw", "REGISTRY_CA_FILE": in + "/ca.pem",
-		"SIGN_VAULT_ADDR": "https://" + s.openbao().inside, "SIGN_VAULT_TOKEN_PATH": in + "/bao.token", "SIGN_VAULT_CA_FILE": in + "/ca.pem",
+		"SIGNING_ENABLED": true, "SIGN_VAULT_ADDR": "https://" + s.openbao().inside, "SIGN_VAULT_TOKEN_PATH": in + "/bao.token", "SIGN_VAULT_CA_FILE": in + "/ca.pem",
 		"FEEDS_DIRECT": "true", "MAVEN_DIRECT": "true", "MAVEN_URLS": "https://" + s.feeds() + "/maven", "FEED_OSV_ECOSYSTEMS": "npm,Alpine",
 		"FEED_TRIVY_DB": s.upstream().inside + "/aquasec/trivy-db:2", "FEED_TRIVY_JAVA_DB": s.upstream().inside + "/aquasec/trivy-java-db:1", "FEED_TRIVY_CHECKS": s.upstream().inside + "/aquasec/trivy-checks:2",
 		"FEED_OSV": "https://" + s.feeds() + "/osv", "FEED_NVD": "https://" + s.feeds() + "/nvd", "FEED_KEV": "https://" + s.feeds() + "/kev.json", "FEED_EPSS": "https://" + s.feeds() + "/epss.csv.gz",

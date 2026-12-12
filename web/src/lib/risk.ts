@@ -18,7 +18,7 @@ export const words: Record<string, string> = {
   superseded: 'Replaced', withdrawn: 'Withdrawn', internet: 'Internet-facing', internal: 'Internal', isolated: 'Isolated',
   accept: 'Accept', mitigate: 'Mitigate and accept', until_fix: 'Accept until fix', owner: 'Project owner', developer: 'Developer', read_only: 'Read-only',
   platform_admin: 'Platform admin', auditor: 'Auditor', staged: 'Staged', active: 'Active', verify_only: 'Verify only',
-  vault: 'Vault transit', pkcs11: 'HSM (PKCS#11)', awskms: 'AWS KMS', azurekv: 'Azure Key Vault',
+  vault: 'Vault transit', pkcs11: 'HSM (PKCS#11)', awskms: 'AWS KMS', azurekv: 'Azure Key Vault', file: 'Key file (testing)',
   cosign_key: 'Cosign public key', cosign_keyless: 'Cosign keyless', notation: 'Notation CA certificate', required: 'Required', audit: 'Audit',
   anonymous: 'Anonymous', basic: 'Username and password', token: 'Token', ecr: 'AWS ECR IAM role', gcp: 'GCP service account',
   oci: 'OCI registry', helm: 'Helm repository', schedule: 'Schedule', manual: 'Manual', risk: 'Risk validated',

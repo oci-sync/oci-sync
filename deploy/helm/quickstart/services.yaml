@@ -86,39 +86,3 @@ metadata:
 spec:
   selector: {app.kubernetes.io/name: quickstart-zot}
   ports: [{name: registry, port: 5000, targetPort: registry}]
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: quickstart-ldap
-  labels: {app.kubernetes.io/name: quickstart-ldap, app.kubernetes.io/part-of: oci-sync-quickstart}
-spec:
-  replicas: 1
-  selector: {matchLabels: {app.kubernetes.io/name: quickstart-ldap}}
-  template:
-    metadata:
-      labels: {app.kubernetes.io/name: quickstart-ldap, app.kubernetes.io/part-of: oci-sync-quickstart}
-    spec:
-      automountServiceAccountToken: false
-      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
-      containers:
-        - name: ldap
-          image: glauth/glauth:v2.4.0@sha256:b3efd79fc32ac626ad1b18e36ab42fac2e2ac662454582fdfa21cc82efab786b
-          command: [/app/glauth, -c, /etc/quickstart/glauth.cfg]
-          ports: [{name: ldaps, containerPort: 3893}]
-          readinessProbe: {tcpSocket: {port: ldaps}, periodSeconds: 2}
-          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
-          resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
-          volumeMounts:
-            - {name: secret, mountPath: /etc/quickstart, readOnly: true}
-      volumes:
-        - {name: secret, secret: {secretName: quickstart-ldap}}
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: ldap
-  labels: {app.kubernetes.io/part-of: oci-sync-quickstart}
-spec:
-  selector: {app.kubernetes.io/name: quickstart-ldap}
-  ports: [{name: ldaps, port: 3893, targetPort: ldaps}]

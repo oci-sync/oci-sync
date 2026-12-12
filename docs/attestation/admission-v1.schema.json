@@ -31,10 +31,11 @@
     "predicateType": {"const": "https://github.com/oci-sync/oci-sync/attestation/admission/v1"},
     "predicate": {
       "type": "object",
-      "required": ["admitted", "image", "project", "rule", "source", "policy", "gates", "evidence", "acceptedRisks", "timestamp", "validUntil", "ociSync"],
+      "required": ["admitted", "signed", "image", "project", "rule", "source", "policy", "gates", "evidence", "acceptedRisks", "timestamp", "validUntil", "ociSync"],
       "additionalProperties": false,
       "properties": {
         "admitted": {"description": "True exactly when every gate passed.", "type": "boolean"},
+        "signed": {"description": "False when it was issued while signing was off: it is then attached with no signature.", "type": "boolean"},
         "image": {
           "type": "object",
           "required": ["repository", "tag", "mediaType"],

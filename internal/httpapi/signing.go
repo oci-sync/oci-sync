@@ -162,32 +162,11 @@ func (s *server) GetSigning(ctx context.Context, _ oas.GetSigningRequestObject) 
 	return oas.GetSigning200JSONResponse{Enabled: set.SignImages}, err
 }
 
-// SetSigning waits for pushes that are being signed, so that none of them
-// finishes under a setting that no longer holds.
-func (s *server) SetSigning(ctx context.Context, r oas.SetSigningRequestObject) (oas.SetSigningResponseObject, error) {
-	err := audit.ChangeTx(ctx, s.Store, func(tx pgx.Tx, q *gen.Queries) (*audit.Entry, error) {
-		if err := q.LockSigning(ctx); err != nil {
-			return nil, err
-		}
-		old, err := q.LockPlatformSettings(ctx)
-		if err != nil || old.SignImages == r.Body.Enabled {
-			return nil, err
-		}
-		if err := q.SetSignImages(ctx, r.Body.Enabled); err != nil {
-			return nil, err
-		}
-		if r.Body.Enabled {
-			// A key may have been rotated meanwhile.
-			if _, err := s.Jobs.InsertTx(ctx, tx, jobs.Resign{}, nil); err != nil {
-				return nil, err
-			}
-		}
-		return &audit.Entry{Action: "signing.set", Target: "platform", Before: oas.Signing{Enabled: old.SignImages}, After: *r.Body}, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return oas.SetSigning200JSONResponse(*r.Body), nil
+// SetSigning is refused: signing is switched in the builder's configuration,
+// so that a builder with no key service never tries one (US-C2). The builder
+// records the switch at its start.
+func (s *server) SetSigning(context.Context, oas.SetSigningRequestObject) (oas.SetSigningResponseObject, error) {
+	return nil, apiError{http.StatusConflict, "configured", "signing is switched in the builder's configuration: set OCISYNC_SIGNING_ENABLED and restart it"}
 }
 
 func (s *server) ActivateSigningKey(ctx context.Context, r oas.ActivateSigningKeyRequestObject) (oas.ActivateSigningKeyResponseObject, error) {
@@ -482,16 +461,26 @@ func (s *server) ListPushes(ctx context.Context, r oas.ListPushesRequestObject) 
 	return out, nil
 }
 
-func (s *server) signatures(ctx context.Context, project uuid.UUID, i gen.Image) ([]oas.ImageSignature, error) {
+// signatures are ours on what an image was pushed as, and where it was pushed
+// with none.
+func (s *server) signatures(ctx context.Context, project uuid.UUID, i gen.Image) ([]oas.ImageSignature, []oas.UnsignedPush, error) {
 	digests, err := s.Store.ItemDigestsOfImage(ctx, gen.ItemDigestsOfImageParams{ImageID: i.ID, ProjectID: project})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	rows, err := s.Store.ImageSignatures(ctx, gen.ImageSignaturesParams{ProjectID: project, RegistryID: i.RegistryID, Repository: i.Repository, Sources: digests})
+	if err != nil {
+		return nil, nil, err
+	}
 	out := []oas.ImageSignature{}
 	for _, r := range rows {
 		out = append(out, oas.ImageSignature{Destination: s.RegistryHost + "/" + r.Destination + ":" + r.Tag, Digest: r.Digest, Key: r.KeyName,
 			KeyState: oas.ImageSignatureKeyState(r.KeyState), Signature: r.Signature, SignedAt: r.SignedAt})
 	}
-	return out, err
+	none, err := s.Store.UnsignedPushes(ctx, gen.UnsignedPushesParams{ProjectID: project, RegistryID: i.RegistryID, Repository: i.Repository, Sources: digests})
+	unsigned := []oas.UnsignedPush{}
+	for _, r := range none {
+		unsigned = append(unsigned, oas.UnsignedPush{Destination: s.RegistryHost + "/" + r.Destination + ":" + r.Tag, Digest: r.Digest})
+	}
+	return out, unsigned, err
 }

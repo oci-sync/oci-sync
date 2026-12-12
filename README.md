@@ -5,7 +5,7 @@ Helm charts from outside into the registry you already run, whether Harbor, Zot,
 Distribution, GitLab, Quay, ECR, ACR or Google Artifact Registry, without replacing it
 and without migrating anything. Nothing gets there unless it was scanned completely, every Critical and
 High finding was accepted by a risk manager, and it was signed with your key
-([signing can be turned off](#without-signing)). Each image carries a
+([signing is a switch](#without-signing)). Each image carries a
 [signed attestation](#admission-attestations) of that decision, which clusters can
 require. The digest stays what it is upstream.
 
@@ -15,7 +15,7 @@ upstream registries ──pull──▶ builder: scan ▶ gate ▶ sign ──pu
      people ──HTTPS──▶ api ── PostgreSQL
 ```
 
-* **Contents**: [Try it](#try-it) · [Requirements](#requirements) · [Install](#install) ·
+* **Contents**: [Try OCI Sync in 5 minutes](#try-oci-sync-in-5-minutes) · [Requirements](#requirements) · [Install](#install) ·
   [Configuration](#configuration) · [Firewall allowlist](#firewall-allowlist) ·
   [Key rotation](#key-rotation) · [Cache settings](#cache-settings) ·
   [Vulnerability databases](#vulnerability-databases) · [People and roles](#people-and-roles) ·
@@ -25,27 +25,36 @@ upstream registries ──pull──▶ builder: scan ▶ gate ▶ sign ──pu
 * **Why it works this way**: [docs/design.md](docs/design.md)
 * **Ready-made rules and policies**: [examples/](examples/)
 
-## Try it
+## Try OCI Sync in 5 minutes
 
-The same image runs on a Docker host and on Kubernetes; only the configuration differs.
-Each has a getting started of a few minutes:
+The minimal setup: OCI Sync, PostgreSQL and a [Zot](https://zotregistry.dev) registry
+as the internal one, nothing else. It needs Docker with Compose v2.
 
-* **Docker Compose**, [deploy/compose](deploy/compose/README.md): PostgreSQL, Zot as the
-  internal registry, an upstream registry, an LDAP directory and a mailbox. OpenBao and its
-  agent, the key service, come with the `signing` profile. The same file is also a
-  [production baseline](deploy/compose/README.md#in-production) for one host.
+```sh
+git clone https://github.com/oci-sync/oci-sync && cd oci-sync/deploy/compose
+docker compose up -d                     # builds the image the first time
+docker compose logs api | grep password  # the administrator's password, shown once
+```
 
-  ```sh
-  cd deploy/compose
-  IMAGE=ghcr.io/oci-sync/oci-sync:main ./dev.sh up   # ./dev.sh up builds this checkout; ./dev.sh up signing adds OpenBao
-  ```
+Sign in at https://localhost:8443 as `admin`. Then add `docker.io` under Platform →
+Source registries, create a project, allow the registry in its settings, and create a
+sync rule, for example `library/alpine` with tags `^3\.20$`. The first scan waits for
+about 4 GB of vulnerability databases. What passes the gate is pushed to the Zot at
+`localhost:5000`, with its SBOM, VEX and admission attestation.
 
-* **Kubernetes**, [the Helm chart](deploy/helm/oci-sync/README.md): on a test cluster
-  such as kind, `deploy/helm/quickstart/quickstart.sh up` starts PostgreSQL, Zot and a
-  directory next to it and installs the chart.
+This is **evaluation mode**: every service outside is switched off. Nothing is signed,
+so a cluster cannot verify what was admitted, and the interface says so on every page;
+the administrator is the only account, and decides alone. Each switch, and what it
+needs, is in [Switches](#switches). Signing can be turned on later without a migration:
+a backfill signs what was admitted meanwhile, as
+[deploy/compose](deploy/compose/README.md#try-it) shows with a key file for testing.
 
-Without a key service, turn signing off first (Platform → Signing and trust): nothing is
-pushed otherwise. The first start downloads about 4 GB of vulnerability databases.
+**Next**, a production setup: [Install](#install) on Kubernetes with the chart, or the
+[Compose production baseline](deploy/compose/README.md#in-production) on one Docker
+host. On a test cluster, `deploy/helm/quickstart/quickstart.sh up` is the same minimal
+setup with [the chart](deploy/helm/oci-sync/README.md) and its
+[values-minimal.yaml](deploy/helm/oci-sync/values-minimal.yaml). For development, with an
+upstream registry, a directory, a mailbox and OpenBao: `deploy/compose/dev.sh up`.
 
 ## Requirements
 
@@ -54,7 +63,7 @@ pushed otherwise. The first start downloads about 4 GB of vulnerability database
 | Kubernetes | 1.30 or newer, with a network plugin that enforces NetworkPolicy. Linux 6.7 or newer on the builder's node confines the scanners' network as well; from 5.13, only their files. The container runtime's default seccomp profile must allow Landlock (containerd and CRI-O do). |
 | PostgreSQL | 17; older ones are not tested. Two roles: an owner that migrates, and a service role without rights to alter tables or the audit log. |
 | Internal registry | Any registry that implements the OCI Distribution spec and keeps Docker-format manifests. The end-to-end tests run against Zot 2.1+ (with `"http": {"compat": ["docker2s2"]}`) and Distribution 3. OCI Sync uses only the standard API, never a product's own. With the OCI Referrers API (Harbor 2.11+, Zot), SBOMs, reports and signatures are listed by the registry. Without it (Distribution), they are listed in the `sha256-<digest>` tag that OCI 1.1 defines: then tag immutability must exempt `sha256-*`, and nothing else should write to these tags ([why](docs/design.md#4-assumptions)). One account that can push: a user and password, a token, or the builder's own AWS or Google identity (`OCISYNC_REGISTRY_AUTH`). Create one repository namespace per OCI Sync project and `oci-sync-db` where the registry needs them (a Harbor project, a GitLab group, ECR repositories). |
-| Key service | Vault or OpenBao transit, AWS KMS, Azure Key Vault, or a PKCS#11 HSM. Keys never leave it. Not needed [without signing](#without-signing). |
+| Key service | Vault or OpenBao transit, AWS KMS, Azure Key Vault, or a PKCS#11 HSM. Keys never leave it. Not needed [without signing](#without-signing). A key file is for testing only. |
 | Builder | One pod. 8 GB of memory requested, 24 GB allowed, and a volume of 620 GB with the default settings. |
 
 ## Install
@@ -103,7 +112,7 @@ kubectl label namespace oci-sync pod-security.kubernetes.io/enforce=restricted
 DB='db.internal:5432/ocisync?sslmode=verify-full&sslrootcert=/etc/oci-sync/ca/db.pem'
 kubectl -n oci-sync create secret generic oci-sync-migrate --from-literal=DATABASE_URL="postgres://oci_sync_owner:...@$DB"
 kubectl -n oci-sync create secret generic oci-sync-api --from-literal=DATABASE_URL="postgres://oci_sync:...@$DB" \
-  --from-literal=LDAP_BIND_PASSWORD=... --from-literal=HPKE_PUBLIC_KEY=...
+  --from-literal=LDAP_BIND_PASSWORD=... --from-literal=HPKE_PUBLIC_KEY=... --from-literal=ADMIN_PASSWORD="$(cat password-file)"
 kubectl -n oci-sync create secret generic oci-sync-builder --from-literal=DATABASE_URL="postgres://oci_sync:...@$DB" \
   --from-literal=REGISTRY_USER=... --from-literal=REGISTRY_PASSWORD=... --from-literal=HPKE_PRIVATE_KEY=...
 kubectl -n oci-sync create secret tls oci-sync-tls --cert=tls.crt --key=tls.key
@@ -118,11 +127,16 @@ image: {repository: registry.internal/platform/oci-sync, digest: "sha256:..."} #
 registryHost: registry.internal
 proxy: {url: "http://proxy.corp.example:3128"}
 ca: {configMap: corp-ca, registry: registry.pem, ldap: ldap.pem, signVault: vault.pem}
-ldap:
-  url: ldaps://ldap.corp.example
-  bindDN: cn=oci-sync,ou=services,dc=corp,dc=example
-  baseDN: ou=people,dc=corp,dc=example
+auth:
+  admin: {username: breakglass} # the local account, for when the directory fails
+  ldap:
+    enabled: true
+    url: ldaps://ldap.corp.example
+    bindDN: cn=oci-sync,ou=services,dc=corp,dc=example
+    baseDN: ou=people,dc=corp,dc=example
+api: {secretKeys: [DATABASE_URL, LDAP_BIND_PASSWORD, HPKE_PUBLIC_KEY, ADMIN_PASSWORD]}
 signing:
+  enabled: true
   vault: {addr: "https://vault.corp.example:8200", tokenPath: /vault/secrets/token}
 builder: # whatever keeps the token fresh, such as the Vault agent
   extraVolumes: [{name: vault-token, csi: {driver: secrets-store.csi.k8s.io, readOnly: true, volumeAttributes: {secretProviderClass: oci-sync}}}]
@@ -146,9 +160,11 @@ From a checkout instead: `helm install oci-sync deploy/helm/oci-sync ...`.
 Migrations run first, as a job. If the namespace already denies all traffic, let that
 job reach the database: its own policy comes with the rest of the chart.
 
-**5. First sign-in.** Set the break-glass password, sign in with it, and give the
-platform admin role to someone in the directory. Afterwards keep it for emergencies;
-every sign-in with it is audited.
+**5. First sign-in.** The API makes the local account at its first start, `breakglass`
+here, with the password `ADMIN_PASSWORD`. Sign in with it, and give the platform admin
+role to someone in the directory. Afterwards keep it for emergencies; every sign-in with
+it is audited. Without `ADMIN_PASSWORD`, the API generates a password and logs it once.
+To set a new one later:
 
 ```sh
 kubectl -n oci-sync exec -i deploy/oci-sync-api -- /oci-sync breakglass breakglass < password-file
@@ -176,19 +192,38 @@ CA. Add the key under Platform → Signing and trust with the chain, leaf first.
 
 ### Without signing
 
-A platform admin can turn signing off under Platform → Signing and trust. It applies to
-every project, is recorded in the audit log, and needs no key service. Scans, the gate,
-accepted risks and trust policies apply as before, SBOMs and the scan report are still
-attached, and upstream signatures are carried over.
+Signing is a switch of the builder's configuration, off by default:
+`signing.enabled` in the chart, `OCISYNC_SIGNING_ENABLED` otherwise. Off, no key
+service is contacted, and none is needed. Scans, the gate, accepted risks and trust
+policies apply as before. The SBOM, the VEX and the
+[admission attestation](#admission-attestations) are still made and attached as
+referrers, unsigned, and the attestation says `"signed": false`. Upstream signatures
+are carried over.
 
 What is lost is the proof: anybody who can push to the internal registry can put an image
-there that looks the same. Clusters that require our signature refuse unsigned images, so
-take [that policy](#cluster-admission) away first. The push history marks them *Unsigned*.
+there that looks the same, and clusters that require our signature refuse what was pushed
+unsigned. So every page of the interface shows *Evaluation mode: signing disabled,
+admitted images cannot be verified in production*, the image page and the push history
+mark these images *Unsigned*, and `GET /api/v1/system/status` reports `"evaluationMode":
+true`. Platform → Signing and trust shows the switch, but cannot change it.
 
-Signatures that exist stay, but nothing is signed again while signing is off, not even
-after a rotation. No [attestation](#admission-attestations) is issued or renewed either, so
-the ones that exist expire. Once it is on again, what was pushed unsigned goes through the gate
-and is signed at the next run of a rule that still selects it.
+**Turning it on** is a configuration change and a restart of the builder, without a
+migration: `signing.enabled: true` and a key service, then a key under Platform → Signing
+and trust. **Start backfill** there, or `POST /api/v1/platform/signing/backfill`, then
+signs every image in the internal registry that no key of ours signed, by its digest,
+and issues its attestation again, signed. Nothing is pulled, scanned or imported again.
+The page shows its progress, and the audit log records who started it and how it ended.
+A change of key service or certificate later works the same way: activating the new key
+signs everything again, and older signatures stay as long as their key is kept.
+
+For testing, the key can be a file: `signing.keyFile.secret` (`OCISYNC_SIGN_KEY_DIR`), a
+Secret of PEM private keys, added as source *Key file* with the file's name as reference.
+The key is then in the cluster, readable by whoever can read that Secret: never in
+production. Notation plugins are on the roadmap.
+
+**Turning it off** works the same way, and keeps the signatures that exist. Nothing is
+signed again while it is off, not even after a rotation, and attestations are issued
+unsigned.
 
 ### HSM (PKCS#11)
 
@@ -197,6 +232,7 @@ socket only their own user can open.
 
 ```yaml
 signing:
+  enabled: true
   pkcs11:
     enabled: true
     image: registry.internal/platform/oci-sync-p11@sha256:... # docker build --target oci-sync-p11 .
@@ -216,11 +252,34 @@ The chart sets what it knows from its values. Everything else goes to `api.env` 
 `builder.env`, without the prefix: `builder: {env: {MAX_IMAGE_GB: 40}}`. Every
 `OCISYNC_X` can be `OCISYNC_X_FILE` instead, the path of a file that holds the value.
 
+### Switches
+
+Every service outside has a switch, off by default, so that the
+[minimal setup](#try-oci-sync-in-5-minutes) needs none of them. At startup OCI Sync
+checks its configuration: a switch that is on but misses what it needs, or a setting of
+a service whose switch is off, stops it with a message that says which. A service that
+is switched off is never contacted.
+
+| Chart | Variable | Off | On needs |
+|---|---|---|---|
+| `signing.enabled` | `OCISYNC_SIGNING_ENABLED` (builder) | [unsigned, evaluation mode](#without-signing) | a key service: one of the signing settings of the [builder](#configuration) |
+| `auth.ldap.enabled` | `OCISYNC_LDAP_ENABLED` (API) | the local administrator is the only account; it may own projects and decide its own risk requests, and the audit log marks each such decision `evaluationMode`. Two risk managers return with the directory | `OCISYNC_LDAP_URL`, the bind DN and password, the base DN |
+| `notifications.email.enabled` | `OCISYNC_EMAIL_ENABLED` (builder) | no mail | `OCISYNC_SMTP_HOST`, `OCISYNC_SMTP_FROM` |
+| `notifications.webhook.enabled` | `OCISYNC_WEBHOOKS_ENABLED` (builder) | project webhooks are not called | nothing |
+| `auth.oidc.enabled` | `OCISYNC_OIDC_ENABLED` | | on the roadmap: `true` is refused |
+| `dependencyTrack.enabled` | `OCISYNC_DEPENDENCY_TRACK_ENABLED` | | on the roadmap: `true` is refused |
+
+**From an earlier version**, set the switch of every service you use: a key service,
+SMTP, webhook or LDAP setting without it now stops OCI Sync at startup. An installation
+that already had signing keeps the database's setting until the builder starts with the
+switch, which then decides.
+
 **Both**
 
 | Variable | Default | |
 |---|---|---|
 | `OCISYNC_DATABASE_URL` | | Of the service role, not the owner |
+| `OCISYNC_APP_PASSWORD` | | Only for `oci-sync migrate <role>`: it then creates the service role with this password, or sets it. Without it, you create the role |
 | `OCISYNC_REGISTRY_HOST` | `registry.internal` | The internal registry |
 | `OCISYNC_METRICS_LISTEN` | `:9090` | `/metrics`, `/healthz`, `/readyz`. Never expose it |
 | `OCISYNC_SECRETS_PROVIDER` | `hpke` | `hpke`, `vault` (transit: the API encrypts, the builder decrypts) or `awskms` |
@@ -237,7 +296,11 @@ The chart sets what it knows from its values. Everything else goes to `api.env` 
 | `OCISYNC_INSECURE_HTTP` | | `true` serves plain HTTP. Development only |
 | `OCISYNC_TRUSTED_PROXIES` | | Networks whose `X-Forwarded-For` is believed |
 | `OCISYNC_HPKE_PUBLIC_KEY` | | For `hpke`. The API refuses to start with the private one |
-| `OCISYNC_LDAP_URL` | | `ldaps://`, or `ldap://` with StartTLS. Empty: only the break-glass account |
+| `OCISYNC_ADMIN_USERNAME` | `admin` | The local administrator, made at the first start if no local account exists |
+| `OCISYNC_ADMIN_PASSWORD` | | Its password, 16 characters or more, best as `_FILE`. Empty: generated, and logged once. Given for an existing account of that name, it replaces its password |
+| `OCISYNC_LDAP_ENABLED` | `false` | [Switch](#switches) of the directory. Off: only the local administrator |
+| `OCISYNC_OIDC_ENABLED` | `false` | Reserved: OIDC is on the roadmap |
+| `OCISYNC_LDAP_URL` | | `ldaps://`, or `ldap://` with StartTLS |
 | `OCISYNC_LDAP_CA_FILE` | system | |
 | `OCISYNC_LDAP_BIND_DN`, `OCISYNC_LDAP_BIND_PASSWORD`, `OCISYNC_LDAP_BASE_DN` | | The service account that searches |
 | `OCISYNC_LDAP_USER_FILTER` | `(&(objectClass=person)(uid=%s))` | Active Directory: `(&(objectClass=user)(sAMAccountName=%s))` |
@@ -270,13 +333,18 @@ The chart sets what it knows from its values. Everything else goes to `api.env` 
 | `OCISYNC_FEED_TRIVY_DB`, `OCISYNC_FEED_TRIVY_JAVA_DB`, `OCISYNC_FEED_TRIVY_CHECKS` | Docker Hub, `aquasec/*` | OCI references |
 | `OCISYNC_FEED_OSV`, `OCISYNC_FEED_NVD`, `OCISYNC_FEED_KEV`, `OCISYNC_FEED_EPSS` | public sources | URLs |
 | `OCISYNC_FEED_OSV_ECOSYSTEMS` | 21 ecosystems | An ecosystem that is left out makes images that need it incomplete |
+| `OCISYNC_SIGNING_ENABLED` | `false` | [Switch](#switches) of signing, and of every signing setting below |
 | `OCISYNC_SIGN_VAULT_ADDR`, `OCISYNC_SIGN_VAULT_TOKEN_PATH`, `OCISYNC_SIGN_VAULT_CA_FILE` | | The token is read again for every signature |
+| `OCISYNC_SIGN_KEY_DIR` | | A directory of PEM private keys, for testing only: source *Key file*, by file name |
 | `OCISYNC_SIGN_AWS_KMS`, `OCISYNC_SIGN_AZURE` | | `true`. They use the pod's workload identity |
 | `OCISYNC_SIGN_PKCS11_SOCKET` | | The sidecar's socket |
 | `OCISYNC_ATTESTATION_FORMATS` | `notation` | How [admission attestations](#admission-attestations) are signed: `notation`, `cosign` or `notation,cosign`. cosign needs an ECDSA P-256 key |
 | `OCISYNC_ATTESTATION_DAYS` | `30` | The longest an attestation is valid, 1 to 90. A revocation reaches clusters within this time |
-| `OCISYNC_SMTP_HOST`, `OCISYNC_SMTP_PORT`, `OCISYNC_SMTP_TLS`, `OCISYNC_SMTP_FROM` | `587`, `starttls` | Empty host: no mail. TLS is `starttls` or `implicit`, never off |
+| `OCISYNC_DEPENDENCY_TRACK_ENABLED` | `false` | Reserved: Dependency-Track is on the roadmap |
+| `OCISYNC_EMAIL_ENABLED` | `false` | [Switch](#switches) of mail, and of every SMTP setting |
+| `OCISYNC_SMTP_HOST`, `OCISYNC_SMTP_PORT`, `OCISYNC_SMTP_TLS`, `OCISYNC_SMTP_FROM` | `587`, `starttls` | TLS is `starttls` or `implicit`, never off |
 | `OCISYNC_SMTP_USER`, `OCISYNC_SMTP_PASSWORD`, `OCISYNC_SMTP_CA_FILE` | | |
+| `OCISYNC_WEBHOOKS_ENABLED` | `false` | [Switch](#switches) of project webhooks |
 | `OCISYNC_WEBHOOKS_DIRECT`, `OCISYNC_WEBHOOKS_PRIVATE` | | `true` skips the proxy, and then allows private addresses |
 
 ## Firewall allowlist
@@ -409,7 +477,7 @@ database means a new scan of everything that is current, from stored inventories
 |---|---|---|
 | Platform admin | platform admin, to users or groups | Registries, keys, trust, databases, cache, projects, the audit log. Has an owner's rights in every project, but decides on risks only as its risk manager |
 | Auditor | platform admin, to users or groups | Read every project, decide nothing |
-| Risk manager | platform admin, per project | Accept or reject risks. Never their own |
+| Risk manager | platform admin, per project | Accept or reject risks. Never their own, except [without a directory](#switches) |
 | Owner | platform admin, then owners, to users or groups | Project settings, members, allowed registries |
 | Developer | owner, to users or groups | Rules, runs, risk requests |
 | Read only | owner, to users or groups | Read |
@@ -596,7 +664,8 @@ The API exports `ocisync_http_request_seconds`, by operation and status.
 |---|---|
 | Every image is *incomplete* | A database is missing or too old: Platform → Vulnerability databases. Right after the installation, the first download takes a while |
 | *incomplete*: Maven | The mirror answered 429 or 5xx. The run tries again by itself |
-| *failed*: no signing key is active | Add one and activate it, or [turn signing off](#without-signing) |
+| *failed*: no signing key is active | Add one and activate it, or [switch signing off](#without-signing) |
+| OCI Sync does not start: "…is not true" | A setting of a service whose [switch](#switches) is off. Switch it on, or remove the setting |
 | *failed*: Docker manifests | The internal registry must keep them: see [Requirements](#requirements) |
 | *failed*: "does not list … among the referrers" | Without the Referrers API, something else rewrote the `sha256-<digest>` tag, or tag immutability refused it. The run tries again |
 | A registry test times out | The proxy or firewall: the steps of the test say which host. Without a proxy, the registry must be *direct*, and the builder's egress open |

@@ -53,6 +53,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/system/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Which services are switched on, as the API and the builder were started. Signing off is evaluation mode. */
+        get: operations["getSystemStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me": {
         parameters: {
             query?: never;
@@ -1154,8 +1171,30 @@ export interface paths {
             cookie?: never;
         };
         get: operations["getSigning"];
+        /**
+         * @deprecated
+         * @description Refused with 409. Signing is switched in the builder's configuration, OCISYNC_SIGNING_ENABLED, and applies at its next start.
+         */
         put: operations["setSigning"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/signing/backfill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The newest backfill, and what one would sign now. */
+        get: operations["getSigningBackfill"];
+        put?: never;
+        /** @description Signs, with the active key, every image admitted while signing was off and still in the internal registry, by its digest and without pulling it again, and issues their attestations again, signed. Older signatures and attestations stay. One runs at a time; it is recorded in the audit log. */
+        post: operations["startSigningBackfill"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1497,6 +1536,8 @@ export interface components {
         /** @enum {string} */
         ProjectRole: "owner" | "developer" | "read_only";
         Me: {
+            /** @description The local account while no directory is configured: it acts alone, and decides on its own risk requests */
+            evaluation: boolean;
             /** Format: uuid */
             id: string;
             username: string;
@@ -1980,6 +2021,8 @@ export interface components {
             /** @description Why a chart could not be checked for misconfigurations */
             unchecked?: string;
             signatures: components["schemas"]["ImageSignature"][];
+            /** @description Where it was pushed with no signature of ours, while signing was off */
+            unsigned: components["schemas"]["UnsignedPush"][];
             /** Format: date-time */
             scannedAt?: string;
         };
@@ -2312,11 +2355,65 @@ export interface components {
              */
             basis: "observed" | "configured" | "documented";
         };
-        /** @enum {string} */
-        SigningSource: "vault" | "pkcs11" | "awskms" | "azurekv";
+        /**
+         * @description file: a key file in OCISYNC_SIGN_KEY_DIR, for testing only
+         * @enum {string}
+         */
+        SigningSource: "vault" | "pkcs11" | "awskms" | "azurekv" | "file";
+        SystemStatus: {
+            /** @description Signing is off: what is admitted is pushed unsigned, and cannot be verified in production */
+            evaluationMode: boolean;
+            /** @description OCISYNC_SIGNING_ENABLED of the builder */
+            signing: boolean;
+            /** @description A signing key is active. Signing on without one pushes nothing. */
+            signingKeyActive: boolean;
+            /** @description OCISYNC_EMAIL_ENABLED of the builder */
+            email: boolean;
+            /** @description OCISYNC_WEBHOOKS_ENABLED of the builder */
+            webhooks: boolean;
+            /** @description OCISYNC_LDAP_ENABLED. Off */
+            ldap: boolean;
+            /** @description Not available yet */
+            oidc: boolean;
+            /** @description Not available yet */
+            dependencyTrack: boolean;
+            /**
+             * Format: date-time
+             * @description When the builder last started and reported its switches. Absent before it ever did.
+             */
+            builderStartedAt?: string;
+        };
+        SigningBackfill: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            status: "queued" | "running" | "done" | "failed";
+            /** @description Images and attestations to sign when it was started */
+            total: number;
+            /** @description Images signed */
+            signed: number;
+            /** @description Unsigned attestations replaced by signed ones */
+            attested: number;
+            failed: number;
+            message: string;
+            requestedBy?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            startedAt?: string;
+            /** Format: date-time */
+            finishedAt?: string;
+        };
+        SigningBackfillOverview: {
+            latest?: components["schemas"]["SigningBackfill"];
+            /** @description Images in the internal registry that no key of ours signed */
+            unsignedImages: number;
+            /** @description Current attestations issued while signing was off */
+            unsignedAttestations: number;
+        };
         SigningTestRequest: {
             source: components["schemas"]["SigningSource"];
-            /** @description Where the key is. Vault: mount/key or mount/key@version. PKCS#11: token label/key label. AWS KMS: an ARN. Azure Key Vault: a key version URL. */
+            /** @description Where the key is. Vault: mount/key or mount/key@version. PKCS#11: token label/key label. AWS KMS: an ARN. Azure Key Vault: a key version URL. Key file: its name in OCISYNC_SIGN_KEY_DIR. */
             ref: string;
             /** @description PEM certificates, leaf first */
             chain: string;
@@ -2466,6 +2563,10 @@ export interface components {
             resource?: string;
             message: string;
         };
+        UnsignedPush: {
+            destination: string;
+            digest: string;
+        };
         ImageSignature: {
             destination: string;
             digest: string;
@@ -2606,6 +2707,27 @@ export interface operations {
                 };
                 content: {
                     "application/yaml": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSystemStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemStatus"];
                 };
             };
             default: components["responses"]["Error"];
@@ -4495,6 +4617,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Signing"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSigningBackfill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Backfill */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SigningBackfillOverview"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    startSigningBackfill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SigningBackfill"];
                 };
             };
             default: components["responses"]["Error"];

@@ -1,11 +1,12 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
 # OCI Sync on a test cluster, such as kind: ./quickstart.sh up | down | render
-# Not for production: ../oci-sync/README.md explains a real installation.
+# The minimal evaluation, with ../oci-sync/values-minimal.yaml: PostgreSQL and Zot,
+# nothing else. Not for production: ../oci-sync/README.md explains a real one.
 set -eu
 cd "$(dirname "$0")"
 umask 077
-NS=oci-sync # values.yaml names it
+NS=oci-sync # values-minimal.yaml names it
 S=state
 IMAGE=${IMAGE:-ghcr.io/oci-sync/oci-sync:main}
 # Overridden by the tests, which have no cluster and no Docker.
@@ -26,11 +27,6 @@ cert() {
   openssl x509 -req -in "$S/$n.csr" -CA "$S/ca.pem" -CAkey "$S/ca.key" -CAcreateserial -days $DAYS -extfile "$S/ext" -out "$S/$n.pem" 2>/dev/null
 }
 
-user() { # user <name> <uid> <group> <password>
-  printf '[[users]]\n  name = "%s"\n  givenname = "%s"\n  mail = "%s@corp.test"\n  uidnumber = %s\n  primarygroup = %s\n  passsha256 = "%s"\n' \
-    "$1" "$1" "$1" "$2" "$3" "$(printf %s "$4" | openssl dgst -sha256 -r | cut -d' ' -f1)"
-}
-
 # init makes certificates, passwords and keys once, in ./state.
 init() {
   [ -f "$S/done" ] && return
@@ -38,8 +34,7 @@ init() {
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$S/ca.key" -subj "/O=OCI Sync/CN=Quickstart CA" -days $DAYS -out "$S/ca.pem" 2>/dev/null
   cert api oci-sync-api oci-sync-api.$NS.svc
   cert zot zot.$NS.svc zot
-  cert ldap ldap.$NS.svc ldap
-  random > "$S/pg.pw"; random > "$S/app.pw"; random > "$S/zot.pw"; random > "$S/ldap.pw"; random > "$S/admin.pw"; random > "$S/user.pw"
+  random > "$S/pg.pw"; random > "$S/app.pw"; random > "$S/zot.pw"; random > "$S/admin.pw"
   $TOOL keygen > "$S/hpke"
   sed -n 's/^OCISYNC_HPKE_PUBLIC_KEY=//p' "$S/hpke" > "$S/hpke.pub"
   sed -n 's/^OCISYNC_HPKE_PRIVATE_KEY=//p' "$S/hpke" > "$S/hpke.key"
@@ -70,20 +65,12 @@ render() {
   "auth": {"htpasswd": {"path": "/etc/quickstart/htpasswd"}}}}
 EOF
   {
-    printf '[ldap]\n  enabled = false\n[ldaps]\n  enabled = true\n  listen = "0.0.0.0:3893"\n  cert = "/etc/quickstart/tls.crt"\n  key = "/etc/quickstart/tls.key"\n[backend]\n  datastore = "config"\n  baseDN = "dc=corp,dc=test"\n'
-    user svc 5000 5500 "$(cat $S/ldap.pw)"
-    printf '    [[users.capabilities]]\n    action = "search"\n    object = "*"\n'
-    n=5001; for u in olivia dave rita rene adam audrey; do user $u $n 5501 "$(cat $S/user.pw)"; n=$((n+1)); done
-    printf '[[groups]]\n  name = "svc"\n  gidnumber = 5500\n[[groups]]\n  name = "people"\n  gidnumber = 5501\n'
-  } > "$S/glauth.cfg"
-  {
     secret oci-sync-migrate Opaque DATABASE_URL="$S/owner.url"
-    secret oci-sync-api Opaque DATABASE_URL="$S/app.url" LDAP_BIND_PASSWORD="$S/ldap.pw" HPKE_PUBLIC_KEY="$S/hpke.pub"
+    secret oci-sync-api Opaque DATABASE_URL="$S/app.url" HPKE_PUBLIC_KEY="$S/hpke.pub" ADMIN_PASSWORD="$S/admin.pw"
     secret oci-sync-builder Opaque DATABASE_URL="$S/app.url" REGISTRY_USER="$S/registry.user" REGISTRY_PASSWORD="$S/zot.pw" HPKE_PRIVATE_KEY="$S/hpke.key"
     secret oci-sync-tls kubernetes.io/tls tls.crt="$S/api.pem" tls.key="$S/api.key"
     secret quickstart-postgres Opaque pg.pw="$S/pg.pw" role.sql="$S/role.sql"
     secret quickstart-zot Opaque zot.json="$S/zot.json" htpasswd="$S/htpasswd" tls.crt="$S/zot.pem" tls.key="$S/zot.key"
-    secret quickstart-ldap Opaque glauth.cfg="$S/glauth.cfg" tls.crt="$S/ldap.pem" tls.key="$S/ldap.key"
     printf -- '---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: quickstart-ca\n  labels: {app.kubernetes.io/part-of: oci-sync-quickstart}\ndata:\n  ca.pem: |\n'
     sed 's/^/    /' "$S/ca.pem"
   } > "$S/secrets.yaml"
@@ -103,11 +90,10 @@ up)
   $KUBECTL get namespace $NS > /dev/null 2>&1 || $KUBECTL create namespace $NS
   $KUBECTL label --overwrite namespace $NS pod-security.kubernetes.io/enforce=restricted > /dev/null
   $KUBECTL -n $NS apply -f "$S/secrets.yaml" -f services.yaml
-  $KUBECTL -n $NS rollout status deploy/quickstart-postgres deploy/quickstart-zot deploy/quickstart-ldap --timeout=5m
+  $KUBECTL -n $NS rollout status deploy/quickstart-postgres deploy/quickstart-zot --timeout=5m
   # shellcheck disable=SC2046 # image prints separate arguments
-  $HELM upgrade --install oci-sync ../oci-sync -n $NS -f values.yaml $(image)
+  $HELM upgrade --install oci-sync ../oci-sync -n $NS -f ../oci-sync/values-minimal.yaml $(image)
   $KUBECTL -n $NS rollout status deploy/oci-sync-api --timeout=5m
-  $KUBECTL -n $NS exec -i deploy/oci-sync-api -- /oci-sync breakglass breakglass < "$S/admin.pw"
   cat <<EOF
 
 OCI Sync runs in the namespace $NS. To open it:
@@ -115,9 +101,8 @@ OCI Sync runs in the namespace $NS. To open it:
   kubectl -n $NS port-forward svc/oci-sync-api 8443:443
   https://localhost:8443 (its CA: deploy/helm/quickstart/state/ca.pem)
 
-  Administrator    breakglass / $(cat $S/admin.pw)
-  Everyone else    olivia, dave, rita, rene, adam, audrey / $(cat $S/user.pw)
-  Signing          no key service: turn signing off (Platform → Signing and trust)
+  Administrator    admin / $(cat $S/admin.pw), the only account: there is no directory
+  Signing          off (evaluation mode): signing.enabled and a key service turn it on
 EOF
   ;;
 down)

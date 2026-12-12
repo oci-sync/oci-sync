@@ -17,7 +17,7 @@ export function Signing() {
   const [add, setAdd] = useState(false)
   const keys = useQuery({ queryKey: ['platform', 'keys'], refetchInterval: 15_000, queryFn: () => call(api.GET('/platform/signing-keys')) })
   const policies = useQuery({ queryKey: ['platform', 'trust'], queryFn: () => call(api.GET('/platform/trust-policies')) })
-  const sign = useQuery({ queryKey: ['platform', 'signing'], queryFn: () => call(api.GET('/platform/signing')) })
+  const sign = useQuery({ queryKey: ['system', 'status'], queryFn: () => call(api.GET('/system/status')) })
   const [edit, setEdit] = useState<S['TrustPolicy'] | 'new' | null>(null)
   const qc = useQueryClient()
   const toast = useToast()
@@ -25,12 +25,11 @@ export function Signing() {
   const active = keys.data?.find((k) => k.state === 'active')
   return (
     <Page title="Signing and trust" hint="Our keys sign what passes the gate. Trust policies decide which upstream signatures are required." action={!!keys.data?.length && <Menu><MenuTrigger asChild><Button variant="outline"><Download aria-hidden />Export for the cluster</Button></MenuTrigger><MenuContent label="Export for the cluster">{([['kyverno', 'Kyverno policy', 'yaml'], ['ratify', 'Ratify resources', 'yaml'], ['notation', 'Notation trust policy', 'json.txt']] as const).map(([f, t, x]) => <MenuItem key={f} asChild><a href={`/api/v1/platform/trust-export/${f}`} download={`oci-sync-${f}.${x}`}>{t}</a></MenuItem>)}</MenuContent></Menu>}>
-      {sign.data && !sign.data.enabled && <Alert tone="warn" title="Signing is off">What passes the gate is pushed without our signature. A cluster that requires it refuses these images.</Alert>}
-      {keys.data && sign.data?.enabled && !active && <Alert tone="error" title="No signing key is active">Nothing can be pushed until one is, or until signing is turned off.</Alert>}
+      {keys.data && sign.data?.signing && !active && <Alert tone="error" title="No signing key is active">Nothing can be pushed until one is: add a key and activate it.</Alert>}
       {keys.data?.filter((k) => k.state !== 'verify_only' && k.expiresSoon).map((k) => <Alert key={k.id} tone="warn">{k.name} expires on {utc(k.validUntil)}. Add a new key and activate it before then.</Alert>)}
-      <Card><CardHead title="Signing" hint="The scan, the gate and trust policies apply either way" /><Load q={sign} rows={1}>{(d) => <div className="flex flex-wrap items-center justify-between gap-3 p-5"><p className="flex items-center gap-2 text-sm">{d.enabled ? <><Badge tone="good">On</Badge>Images are signed before they are pushed.</> : <><Badge tone="medium">Off</Badge>Images are pushed unsigned.</>}</p>
-        <Confirm title={d.enabled ? 'Turn signing off?' : 'Turn signing on?'} danger={d.enabled} action={d.enabled ? 'Turn off' : 'Turn on'} text={d.enabled ? <><p>Images that pass the gate are pushed without a signature, in every project. Nothing proves any more that they came through it.</p><p>Clusters that require our signature refuse them. Signatures that exist stay.</p></> : <p>{active ? 'New images are signed again. Those pushed without a signature go through the gate and are signed at their next run, if a rule still selects them.' : 'No signing key is active, so nothing can be pushed until one is.'}</p>}
-          trigger={(o) => <Button size="sm" variant="outline" onClick={o}>{d.enabled ? 'Turn signing off' : 'Turn signing on'}</Button>} run={async () => { await call(api.PUT('/platform/signing', { body: { enabled: !d.enabled } })); toast(d.enabled ? 'Signing is off.' : 'Signing is on.'); await reload() }} /></div>}</Load></Card>
+      <Card><CardHead title="Signing" hint="The scan, the gate and trust policies apply either way" /><Load q={sign} rows={1}>{(d) => <div className="space-y-3 p-5 text-sm"><p className="flex items-center gap-2">{d.signing ? <><Badge tone="good">On</Badge>Images are signed before they are pushed.</> : <><Badge tone="medium">Off</Badge>Evaluation mode: images and their attestations are pushed unsigned, and clusters cannot verify them.</>}</p>
+        <p className="text-muted">Signing is switched in the builder's configuration, and applies at its next start: <Mono>OCISYNC_SIGNING_ENABLED=true</Mono> and a key service (with Helm, <Mono>signing.enabled</Mono>). {d.signing ? 'Then add a key here and activate it.' : 'For a first try, a key file will do: OCISYNC_SIGN_KEY_DIR, then add it here as a key file.'}</p></div>}</Load></Card>
+      {sign.data?.signing && <Backfill active={!!active} />}
       <Card><CardHead title="Signing keys" hint="The private key never leaves its key service" action={<Button size="sm" onClick={() => setAdd(true)}><Plus aria-hidden />Add key</Button>} />
         <Load q={keys}>{(list) => !list.length ? <Empty icon={<KeyRound />} title="No signing keys yet" /> : <Table label="Signing keys"><thead><tr><Th>Key</Th><Th>State</Th><Th>Where</Th><Th>Valid until</Th><Th>Signed</Th><Th><span className="sr-only">Actions</span></Th></tr></thead><tbody>{list.map((k) => <tr key={k.id}><Td><span className="font-medium">{k.name}</span><span className="block text-xs break-all text-muted">{k.subject}</span></Td><Td><Status s={k.state} /></Td><Td>{word(k.source)}<Mono className="block break-all text-muted">{k.ref}</Mono></Td><Td className="whitespace-nowrap">{utc(k.validUntil)}{k.expiresSoon && <Badge tone="high" className="ml-1">Soon</Badge>}</Td><Td>{plural(k.signed, 'image')}{k.state === 'verify_only' && k.pending > 0 && <span className="block text-xs text-muted">{k.pending} not signed again yet</span>}</Td>
           <Td className="text-right whitespace-nowrap"><span className="inline-flex gap-2">{k.state === 'staged' && <Confirm title={`Activate ${k.name}?`} text={<><p>{active ? `${active.name} becomes verify-only. ` : ''}Everything in the internal registry is signed again with the new key, without pulling.</p><p>Make sure the cluster already trusts it: export the trust policy first.</p></>} action="Activate" trigger={(o) => <Button size="sm" onClick={o} aria-label={`Activate ${k.name}`}>Activate</Button>} run={async () => { await call(api.POST('/platform/signing-keys/{keyId}/activate', { params: { path: { keyId: k.id } } })); toast(`${k.name} is now active.`); await reload() }} />}
@@ -58,7 +57,34 @@ function useTest<T extends { id: string; status: string }>() {
   return { test, busy, error, run, reset: () => set(null), passed: test?.status === 'passed' }
 }
 
-const refs: Record<S['SigningSource'], string> = { vault: 'mount/key or mount/key@version', pkcs11: 'token label/key label', awskms: 'arn:aws:kms:region:account:key/…', azurekv: 'https://name.vault.azure.net/keys/name/version' }
+const refs: Record<S['SigningSource'], string> = { vault: 'mount/key or mount/key@version', pkcs11: 'token label/key label', awskms: 'arn:aws:kms:region:account:key/…', azurekv: 'https://name.vault.azure.net/keys/name/version', file: 'its file name in OCISYNC_SIGN_KEY_DIR, such as evaluation.key: for testing only' }
+
+/** Signs what was admitted while signing was off: by digest, without pulling it again. */
+function Backfill({ active }: { active: boolean }) {
+  const qc = useQueryClient()
+  const toast = useToast()
+  const q = useQuery({ queryKey: ['platform', 'backfill'], queryFn: () => call(api.GET('/platform/signing/backfill')),
+    refetchInterval: (x) => (['queued', 'running'].includes(x.state.data?.latest?.status ?? '') ? 2_000 : 30_000) })
+  return (
+    <Card><CardHead title="Sign what was admitted unsigned" hint="With the active key, without pulling anything again. Older signatures and attestations stay." />
+      <Load q={q} rows={1}>{(d) => {
+        const b = d.latest, running = b?.status === 'queued' || b?.status === 'running'
+        const todo = d.unsignedImages + d.unsignedAttestations
+        return (
+          <div className="space-y-3 p-5 text-sm">
+            <p>{todo ? <>{plural(d.unsignedImages, 'image')} and {plural(d.unsignedAttestations, 'attestation')} in the internal registry are unsigned.</> : 'Everything in the internal registry is signed.'}</p>
+            {b && <div className="space-y-1.5"><p className="flex flex-wrap items-center gap-2"><Status s={b.status} />{b.signed} signed, {b.attested} attested again{b.failed ? `, ${b.failed} failed` : ''}{b.total ? ` of ${b.total}` : ''}{b.requestedBy && <span className="text-muted">started by {b.requestedBy} <When at={b.createdAt} /></span>}</p>
+              {running && b.total > 0 && <progress className="h-2 w-full" max={b.total} value={b.signed + b.attested + b.failed} aria-label="Backfill progress" />}
+              {b.message && <Alert tone={b.status === 'failed' ? 'error' : 'info'}>{b.message}</Alert>}</div>}
+            <Confirm title="Sign what was admitted unsigned?" action="Start" text={<p>Every image in the internal registry that no key of ours signed is signed with the active key, by its digest. Its attestation is issued again, signed. Nothing is pulled or scanned again. The audit log records it.</p>}
+              trigger={(o) => <Button size="sm" onClick={o} disabled={!active || running || !todo} title={!active ? 'Activate a key first' : undefined}>Start backfill</Button>}
+              run={async () => { await call(api.POST('/platform/signing/backfill')); toast('The backfill was started.'); await qc.invalidateQueries({ queryKey: ['platform', 'backfill'] }) }} />
+          </div>
+        )
+      }}</Load>
+    </Card>
+  )
+}
 
 function KeyDialog({ close }: { close: () => void }) {
   const [f, set] = useState({ name: '', source: 'vault' as S['SigningSource'], ref: '', chain: '', activate: false })

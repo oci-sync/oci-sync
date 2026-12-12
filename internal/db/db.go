@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -68,12 +69,17 @@ func IsInUse(err error) bool {
 
 // Migrate applies every migration. When appRole is set it is granted only what
 // the running service needs: no DDL, and no UPDATE or DELETE on audit_log.
-func Migrate(ctx context.Context, url, appRole string) error {
+func Migrate(ctx context.Context, url, appRole, appPassword string) error {
 	conn, p, err := provider(url)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
+	if appPassword != "" {
+		if err := ensureRole(ctx, conn, appRole, appPassword); err != nil {
+			return fmt.Errorf("app role: %w", err)
+		}
+	}
 	if _, err := p.Up(ctx); err != nil {
 		return err
 	}
@@ -102,6 +108,26 @@ func Migrate(ctx context.Context, url, appRole string) error {
 		}
 	}
 	return nil
+}
+
+// ensureRole creates the app role, or sets its password: where the database is
+// made for OCI Sync alone, as in deploy/compose, nobody need create it by hand.
+func ensureRole(ctx context.Context, conn *sql.DB, role, password string) error {
+	if strings.ContainsRune(password, 0) {
+		return errors.New("the password is not usable")
+	}
+	// Statements about roles take no parameters: the password is a quoted literal.
+	lit := "'" + strings.ReplaceAll(password, "'", "''") + "'"
+	var exists bool
+	if err := conn.QueryRowContext(ctx, "SELECT EXISTS (SELECT FROM pg_roles WHERE rolname = $1)", role).Scan(&exists); err != nil {
+		return err
+	}
+	verb := "CREATE ROLE "
+	if exists {
+		verb = "ALTER ROLE "
+	}
+	_, err := conn.ExecContext(ctx, verb+pgx.Identifier{role}.Sanitize()+" WITH LOGIN PASSWORD "+lit)
+	return err
 }
 
 func provider(url string) (*sql.DB, *goose.Provider, error) {

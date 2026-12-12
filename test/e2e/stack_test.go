@@ -48,6 +48,8 @@ type stack interface {
 	breakglass(user, password string)
 	// start starts a role of the platform, and returns its log.
 	start(role string, env map[string]string) (log func() string)
+	// stop stops a role that start started, as an operator restarting it does.
+	stop(role string)
 	api() string     // the API's URL
 	metrics() string // the builder's metrics
 	databaseURL(owner bool) string

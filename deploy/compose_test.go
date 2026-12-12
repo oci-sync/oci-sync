@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -35,9 +36,9 @@ func compose(t *testing.T, dir string, env map[string]string, profiles ...string
 	return p
 }
 
-// devState runs ./dev.sh init in a copy of deploy/compose, with a tool that
-// needs no Docker, and returns the copy.
-func devState(t *testing.T) string {
+// devState runs ./dev.sh init in a copy of deploy/compose, with oci-sync init
+// run here rather than in Docker, and returns the copy and dev.sh's variables.
+func devState(t *testing.T) (string, map[string]string) {
 	t.Helper()
 	if _, err := exec.LookPath("openssl"); err != nil {
 		t.Skip("no openssl")
@@ -52,35 +53,100 @@ func devState(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	tool := filepath.Join(t.TempDir(), "tool")
-	if err := os.WriteFile(tool, []byte("#!/bin/sh\ncase $1 in\nkeygen) echo OCISYNC_HPKE_PUBLIC_KEY=pub; echo OCISYNC_HPKE_PRIVATE_KEY=priv ;;\nhtpasswd) cat > /dev/null; echo 'oci-sync:$2y$05$x' ;;\nesac\n"), 0o755); err != nil {
-		t.Fatal(err)
+	bin := filepath.Join(t.TempDir(), "oci-sync")
+	if out, err := exec.Command(filepath.Join(runtime.GOROOT(), "bin", "go"), "build", "-o", bin, "../cmd/oci-sync").CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
 	}
 	cmd := exec.Command("sh", "dev.sh", "init")
-	cmd.Dir, cmd.Env = dir, append(os.Environ(), "TOOL="+tool)
+	cmd.Dir, cmd.Env = dir, append(os.Environ(), "INIT="+bin+" init state")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("dev.sh init: %v\n%s", err, out)
 	}
-	return dir
+	out, err := exec.Command("sh", filepath.Join(dir, "dev.sh"), "env").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{}
+	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		k, v, _ := strings.Cut(l, "=")
+		env[k] = v
+	}
+	return dir, env
+}
+
+// docker compose up, with nothing set: OCI Sync, PostgreSQL and Zot, in named
+// volumes, and every switch to a service outside off.
+func TestComposeMinimal(t *testing.T) {
+	dir, _ := devState(t)
+	p := compose(t, dir, nil)
+	if got, want := sorted(p.ServiceNames()), []string{"api", "builder", "init", "migrate", "postgres", "zot"}; !slices.Equal(got, want) {
+		t.Errorf("default services %v, want %v", got, want)
+	}
+	if p.Services["init"].Build == nil || p.Services["init"].Image != p.Services["api"].Image {
+		t.Errorf("init builds %+v as %s", p.Services["init"].Build, p.Services["init"].Image)
+	}
+	for n, s := range p.Services {
+		for _, v := range s.Volumes {
+			if v.Type != types.VolumeTypeVolume {
+				t.Errorf("%s mounts %s %s", n, v.Type, v.Source)
+			}
+		}
+	}
+	for n, want := range map[string]map[string]string{
+		"api":     {"OCISYNC_LDAP_ENABLED": "false", "OCISYNC_ADMIN_USERNAME": "admin", "OCISYNC_ADMIN_PASSWORD_FILE": "", "OCISYNC_LDAP_URL": "", "OCISYNC_LDAP_CA_FILE": ""},
+		"builder": {"OCISYNC_SIGNING_ENABLED": "false", "OCISYNC_EMAIL_ENABLED": "false", "OCISYNC_WEBHOOKS_ENABLED": "false", "OCISYNC_SIGN_KEY_DIR": "", "OCISYNC_SIGN_VAULT_ADDR": "", "OCISYNC_SIGN_VAULT_TOKEN_PATH": "", "OCISYNC_SMTP_HOST": "", "OCISYNC_SMTP_CA_FILE": ""},
+	} {
+		for k, v := range want {
+			if got := p.Services[n].Environment[k]; got == nil || *got != v {
+				t.Errorf("%s: %s=%v, want %q", n, k, got, v)
+			}
+		}
+	}
+	// What the services read, init makes.
+	state := filepath.Join(dir, "state")
+	for n, s := range p.Services {
+		for k, v := range s.Environment {
+			if v != nil && strings.HasPrefix(*v, "/state/") && n != "builder" || k == "OCISYNC_DATABASE_URL_FILE" {
+				if _, err := os.Stat(filepath.Join(state, strings.TrimPrefix(*v, "/state/"))); err != nil {
+					t.Errorf("%s: %s: %v", n, k, err)
+				}
+			}
+		}
+	}
+	for _, f := range []string{"zot.json", "htpasswd", "signing/evaluation.key", "signing/evaluation-chain.pem"} {
+		if _, err := os.Stat(filepath.Join(state, f)); err != nil {
+			t.Error(err)
+		}
+	}
 }
 
 // The default stack runs without a key service; --profile signing adds OpenBao and
 // its agent. Both run the one image, confined, with what dev.sh made.
 func TestCompose(t *testing.T) {
-	dir := devState(t)
-	def := compose(t, dir, nil)
-	if got, want := def.ServiceNames(), []string{"api", "builder", "ldap", "mail", "postgres", "upstream", "zot"}; !slices.Equal(sorted(got), want) {
-		t.Errorf("default services %v, want %v", got, want)
+	dir, dev := devState(t)
+	def := compose(t, dir, dev, "dev")
+	if got, want := def.ServiceNames(), []string{"api", "builder", "init", "ldap", "mail", "migrate", "postgres", "upstream", "zot"}; !slices.Equal(sorted(got), want) {
+		t.Errorf("development services %v, want %v", got, want)
 	}
-	signing := compose(t, dir, nil, "signing")
+	for n, want := range map[string]map[string]string{
+		"api":     {"OCISYNC_LDAP_ENABLED": "true", "OCISYNC_LDAP_CA_FILE": "/state/ca.pem", "OCISYNC_LDAP_BIND_PASSWORD_FILE": "/state/ldap.pw", "OCISYNC_ADMIN_PASSWORD_FILE": "/state/admin.pw"},
+		"builder": {"OCISYNC_EMAIL_ENABLED": "true", "OCISYNC_SMTP_HOST": "mail", "OCISYNC_SMTP_CA_FILE": "/state/ca.pem", "OCISYNC_SIGNING_ENABLED": "false"},
+	} {
+		for k, v := range want {
+			if got := def.Services[n].Environment[k]; got == nil || *got != v {
+				t.Errorf("%s: %s=%v, want %q", n, k, got, v)
+			}
+		}
+	}
+	signing := compose(t, dir, dev, "dev", "signing")
 	for _, n := range []string{"openbao", "openbao-agent"} {
 		if !slices.Contains(signing.ServiceNames(), n) || slices.Contains(def.ServiceNames(), n) {
 			t.Errorf("%s is not in the signing profile only", n)
 		}
 	}
-	all := compose(t, dir, nil, "signing", "tool")
+	all := compose(t, dir, dev, "dev", "signing", "tool")
 	image := ""
-	for _, n := range []string{"api", "builder", "tool", "migrate"} {
+	for _, n := range []string{"api", "builder", "tool", "migrate", "init"} {
 		s := all.Services[n]
 		if image == "" {
 			image = s.Image
@@ -102,12 +168,12 @@ func TestCompose(t *testing.T) {
 			}
 		}
 	}
-	for _, s := range all.Secrets {
-		if _, err := os.Stat(s.File); err != nil {
-			t.Errorf("secret %s: %v", s.Name, err)
-		}
-	}
 	// The builder reads the token where the agent writes it.
+	with := map[string]string{"SIGNING_ENABLED": "true", "BAO_ADDR": "https://openbao:8200"}
+	for k, v := range dev {
+		with[k] = v
+	}
+	all = compose(t, dir, with, "dev", "signing")
 	b, a := all.Services["builder"], all.Services["openbao-agent"]
 	token := *b.Environment["OCISYNC_SIGN_VAULT_TOKEN_PATH"]
 	if src := mountedFrom(b, token); src == "" || src != mountedFrom(a, "/agent/token") {
@@ -129,8 +195,8 @@ func TestCompose(t *testing.T) {
 
 // In production every address outside comes from .env; nothing else changes.
 func TestComposeProduction(t *testing.T) {
-	dir := devState(t)
-	env := map[string]string{"IMAGE": "ghcr.io/oci-sync/oci-sync:1.2.3@sha256:" + strings.Repeat("a", 64), "STATE": "/srv/oci-sync/state", "APP_UID": "990", "APP_GID": "990",
+	dir, _ := devState(t)
+	env := map[string]string{"LDAP_ENABLED": "true", "EMAIL_ENABLED": "true", "SIGNING_ENABLED": "true", "ADMIN_PASSWORD_FILE": "/state/admin.pw", "IMAGE": "ghcr.io/oci-sync/oci-sync:1.2.3@sha256:" + strings.Repeat("a", 64), "STATE": "/srv/oci-sync/state", "APP_UID": "990", "APP_GID": "990",
 		"API_LISTEN": "0.0.0.0:443", "REGISTRY_HOST": "registry.internal", "REGISTRY_USER": "robot", "LDAP_URL": "ldaps://ldap.corp.example",
 		"LDAP_BIND_DN": "cn=oci-sync,dc=corp", "LDAP_BASE_DN": "dc=corp", "LDAP_USER_FILTER": "(&(objectClass=person)(uid=%s))", "SMTP_HOST": "smtp.corp.example",
 		"SMTP_PORT": "587", "SMTP_FROM": "oci-sync@corp.example", "BAO_ADDR": "https://vault.corp.example:8200", "PROXY_URL": "http://proxy.corp.example:3128",
@@ -139,10 +205,12 @@ func TestComposeProduction(t *testing.T) {
 	api, b, agent := p.Services["api"], p.Services["builder"], p.Services["openbao-agent"]
 	for s, want := range map[*types.ServiceConfig]map[string]string{
 		&api: {"OCISYNC_REGISTRY_HOST": "registry.internal", "OCISYNC_LDAP_URL": "ldaps://ldap.corp.example", "OCISYNC_LDAP_BIND_DN": "cn=oci-sync,dc=corp",
-			"OCISYNC_LDAP_BASE_DN": "dc=corp", "OCISYNC_LDAP_USER_FILTER": "(&(objectClass=person)(uid=%s))"},
+			"OCISYNC_LDAP_BASE_DN": "dc=corp", "OCISYNC_LDAP_USER_FILTER": "(&(objectClass=person)(uid=%s))", "OCISYNC_LDAP_ENABLED": "true", "OCISYNC_LDAP_CA_FILE": "/state/ca.pem",
+			"OCISYNC_ADMIN_PASSWORD_FILE": "/state/admin.pw"},
 		&b: {"OCISYNC_REGISTRY_HOST": "registry.internal", "OCISYNC_REGISTRY_USER": "robot", "OCISYNC_SIGN_VAULT_ADDR": "https://vault.corp.example:8200",
 			"OCISYNC_SMTP_HOST": "smtp.corp.example", "OCISYNC_SMTP_PORT": "587", "OCISYNC_SMTP_FROM": "oci-sync@corp.example", "OCISYNC_PROXY_URL": "http://proxy.corp.example:3128",
-			"OCISYNC_FEEDS_DIRECT": "false", "OCISYNC_MAVEN_DIRECT": "false", "OCISYNC_ATTESTATION_FORMATS": "notation"},
+			"OCISYNC_FEEDS_DIRECT": "false", "OCISYNC_MAVEN_DIRECT": "false", "OCISYNC_ATTESTATION_FORMATS": "notation",
+			"OCISYNC_SIGNING_ENABLED": "true", "OCISYNC_SIGN_VAULT_TOKEN_PATH": "/agent/token", "OCISYNC_EMAIL_ENABLED": "true", "OCISYNC_SMTP_CA_FILE": "/state/ca.pem"},
 		&agent: {"BAO_ADDR": "https://vault.corp.example:8200"},
 	} {
 		for k, v := range want {
@@ -151,8 +219,8 @@ func TestComposeProduction(t *testing.T) {
 			}
 		}
 	}
-	for _, s := range []types.ServiceConfig{api, b, agent} {
-		if s.Name != "openbao-agent" && s.Image != env["IMAGE"] || s.User != "990:990" {
+	for _, s := range []types.ServiceConfig{api, b, agent, p.Services["postgres"], p.Services["init"]} {
+		if s.Name != "openbao-agent" && s.Name != "postgres" && s.Image != env["IMAGE"] || s.Name != "postgres" && s.User != "990:990" {
 			t.Errorf("%s: %s as %s", s.Name, s.Image, s.User)
 		}
 		for _, v := range s.Volumes {
@@ -164,9 +232,6 @@ func TestComposeProduction(t *testing.T) {
 	if len(api.Ports) != 1 || api.Ports[0].HostIP != "0.0.0.0" || api.Ports[0].Published != "443" || api.Ports[0].Target != 8443 {
 		t.Errorf("%+v", api.Ports)
 	}
-	if p.Secrets["pg"].File != "/srv/oci-sync/state/pg.pw" {
-		t.Errorf("%+v", p.Secrets["pg"])
-	}
 	// Each OCISYNC_ variable is one the program reads.
 	src, err := os.ReadFile("../internal/config/config.go")
 	if err != nil {
@@ -175,7 +240,8 @@ func TestComposeProduction(t *testing.T) {
 	for _, s := range p.Services {
 		for k := range s.Environment {
 			n, ok := strings.CutPrefix(k, "OCISYNC_")
-			reads := strings.Contains(string(src), `"`+n+`"`) || strings.Contains(string(src), `"`+strings.TrimSuffix(n, "_FILE")+`"`)
+			base := strings.TrimSuffix(n, "_FILE")
+			reads := strings.Contains(string(src), `"`+n+`"`) || strings.Contains(string(src), `"`+base+`"`) || strings.Contains(string(src), `"OCISYNC_`+base+`"`)
 			if ok && !reads && n != "DATABASE_URL_FILE" {
 				t.Errorf("%s: nothing reads %s", s.Name, k)
 			}

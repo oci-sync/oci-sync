@@ -34,7 +34,7 @@ func quickstartRender(t *testing.T) quickstart {
 		t.Skip("no openssl")
 	}
 	dir := t.TempDir()
-	for _, f := range []string{"quickstart.sh", "services.yaml", "values.yaml"} {
+	for _, f := range []string{"quickstart.sh", "services.yaml"} {
 		b, err := os.ReadFile(filepath.Join("helm/quickstart", f))
 		if err != nil {
 			t.Fatal(err)
@@ -94,10 +94,10 @@ func quickstartRender(t *testing.T) quickstart {
 }
 
 // The quickstart's services pass the restricted Pod Security standard, the chart
-// installs with its values, and each finds what it reads where it looks.
+// installs with the minimal values, and each finds what it reads where it looks.
 func TestQuickstart(t *testing.T) {
 	q := quickstartRender(t)
-	values, err := os.ReadFile("helm/quickstart/values.yaml")
+	values, err := os.ReadFile("helm/oci-sync/values-minimal.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,10 @@ func TestQuickstart(t *testing.T) {
 		t.Errorf("TLS %s, CA %s", q.secrets["oci-sync-tls"].Type, q.ca.Name)
 	}
 	// Its policies let OCI Sync reach the services, by their labels and ports.
-	for peer, svc := range map[string]string{"quickstart-postgres": "postgres", "quickstart-zot": "zot", "quickstart-ldap": "ldap"} {
+	if len(q.deploys) != 2 {
+		t.Errorf("%d services besides OCI Sync", len(q.deploys))
+	}
+	for peer, svc := range map[string]string{"quickstart-postgres": "postgres", "quickstart-zot": "zot"} {
 		d, s := q.deploys[peer], q.services[svc]
 		if d.Spec.Template.Labels["app.kubernetes.io/name"] != peer || s.Spec.Selector["app.kubernetes.io/name"] != peer {
 			t.Errorf("%s: labels %v, service selects %v", peer, d.Spec.Template.Labels, s.Spec.Selector)
@@ -176,7 +179,7 @@ func TestQuickstart(t *testing.T) {
 			env[e.Name] = e.Value
 		}
 	}
-	for sec, host := range map[string]string{"quickstart-zot": strings.Split(env["OCISYNC_REGISTRY_HOST"], ":")[0], "quickstart-ldap": "ldap.oci-sync.svc", "oci-sync-tls": "localhost"} {
+	for sec, host := range map[string]string{"quickstart-zot": strings.Split(env["OCISYNC_REGISTRY_HOST"], ":")[0], "oci-sync-tls": "localhost"} {
 		blk, _ := pem.Decode(q.secrets[sec].Data["tls.crt"])
 		if blk == nil {
 			t.Fatalf("%s has no certificate", sec)
@@ -186,8 +189,19 @@ func TestQuickstart(t *testing.T) {
 			t.Errorf("%s does not name %s: %v", sec, host, err)
 		}
 	}
-	if !strings.HasPrefix(env["OCISYNC_LDAP_URL"], "ldaps://ldap.oci-sync.svc:") || env["OCISYNC_REGISTRY_HOST"] != "zot.oci-sync.svc:5000" {
+	if env["OCISYNC_REGISTRY_HOST"] != "zot.oci-sync.svc:5000" || len(q.secrets["oci-sync-api"].Data["ADMIN_PASSWORD"]) < 16 {
 		t.Errorf("%v", env)
+	}
+	// Every switch is off, and nothing outside is configured.
+	for k, v := range map[string]string{"OCISYNC_SIGNING_ENABLED": "false", "OCISYNC_LDAP_ENABLED": "false", "OCISYNC_EMAIL_ENABLED": "false", "OCISYNC_WEBHOOKS_ENABLED": "false", "OCISYNC_ADMIN_USERNAME": "admin"} {
+		if env[k] != v {
+			t.Errorf("%s=%q, want %q", k, env[k], v)
+		}
+	}
+	for k := range env {
+		if strings.Contains(k, "LDAP_URL") || strings.Contains(k, "SMTP") || strings.Contains(k, "SIGN_") || strings.Contains(k, "VAULT") {
+			t.Errorf("%s is set", k)
+		}
 	}
 	var zot map[string]any
 	if err := json.Unmarshal(q.secrets["quickstart-zot"].Data["zot.json"], &zot); err != nil {

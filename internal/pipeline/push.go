@@ -163,9 +163,9 @@ func (p *Pipeline) current(ctx context.Context, pl *plan) (bool, error) {
 			if ok, err := p.signed(ctx, repo, pl, e.desc); err != nil || !ok {
 				return false, err
 			}
-			if ok, err := p.attested(ctx, repo, pl, e.desc); err != nil || !ok {
-				return false, err
-			}
+		}
+		if ok, err := p.attested(ctx, repo, pl, e.desc); err != nil || !ok {
+			return false, err
 		}
 		have, err := repo.Digest(ctx, e.tag)
 		if err != nil || have != e.desc.Digest.String() {
@@ -254,9 +254,10 @@ func (p *Pipeline) publish(ctx context.Context, pl *plan, upload func(context.Co
 				sigs = append(sigs, id)
 			}
 		}
-		// Signed proof of the decision, before anything gets a tag. Not while
-		// signing is off: an unsigned claim proves nothing.
-		if k != nil && p.Attest.on() {
+		// Signed proof of the decision, before anything gets a tag. While
+		// signing is off it is attached unsigned and says so, which proves
+		// nothing to a cluster; the SBOMs and VEX are attached all the same.
+		if p.Attest.on() {
 			for _, e := range pl.entries {
 				if err := p.admit(ctx, q, repo, k, pl, e, j); err != nil {
 					return err

@@ -31,6 +31,7 @@ type local struct {
 	db    string
 	bin   string
 	admin *pgx.ConnConfig
+	stops map[string]func()
 }
 
 func need(t *testing.T, name string) string {
@@ -55,7 +56,7 @@ func address(t *testing.T) string {
 }
 
 func newLocal(t *testing.T) (stack, *files) {
-	s := &local{t: t, ip: address(t), ports: map[string]string{}, bin: need(t, "OCISYNC_E2E_BINARY")}
+	s := &local{t: t, ip: address(t), ports: map[string]string{}, bin: need(t, "OCISYNC_E2E_BINARY"), stops: map[string]func(){}}
 	s.f = newFiles(t, []string{"localhost"}, []net.IP{net.ParseIP(s.ip), net.IPv4(127, 0, 0, 1)})
 	for _, n := range []string{"upstream", "internal", "bao", "bao-cluster", "ldap", "api", "api-ops", "builder-ops"} {
 		l, err := net.Listen("tcp", s.ip+":0")
@@ -74,7 +75,7 @@ func (s *local) spawn(name string, env []string, bin string, args ...string) fun
 	c.Env, c.Stdout, c.Stderr = append([]string{"HOME=" + s.t.TempDir(), "PATH=/nonexistent"}, env...), w, w
 	must(s.t, c.Start())
 	read := func() string { b, _ := os.ReadFile(log); return string(b) }
-	s.t.Cleanup(sync.OnceFunc(func() {
+	stop := sync.OnceFunc(func() {
 		_ = c.Process.Signal(syscall.SIGTERM)
 		done := make(chan error, 1)
 		go func() { done <- c.Wait() }()
@@ -91,9 +92,13 @@ func (s *local) spawn(name string, env []string, bin string, args ...string) fun
 		if s.t.Failed() {
 			s.t.Logf("%s:\n%s", name, tail(read()))
 		}
-	}))
+	})
+	s.t.Cleanup(stop)
+	s.stops[name] = stop
 	return read
 }
+
+func (s *local) stop(role string) { s.stops[role]() }
 
 func tail(s string) string {
 	if len(s) > 6000 {

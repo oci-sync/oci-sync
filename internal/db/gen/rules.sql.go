@@ -407,7 +407,7 @@ func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]ListRunsR
 }
 
 const lockPlatformSettings = `-- name: LockPlatformSettings :one
-SELECT id, window_start, window_end, cache_quota_gb, cache_retention_days, ignore_copied_scores, unrated_medium, policy, sign_images FROM platform_settings FOR UPDATE
+SELECT id, window_start, window_end, cache_quota_gb, cache_retention_days, ignore_copied_scores, unrated_medium, policy, sign_images, email_enabled, webhooks_enabled, builder_started_at FROM platform_settings FOR UPDATE
 `
 
 func (q *Queries) LockPlatformSettings(ctx context.Context) (PlatformSetting, error) {
@@ -423,6 +423,9 @@ func (q *Queries) LockPlatformSettings(ctx context.Context) (PlatformSetting, er
 		&i.UnratedMedium,
 		&i.Policy,
 		&i.SignImages,
+		&i.EmailEnabled,
+		&i.WebhooksEnabled,
+		&i.BuilderStartedAt,
 	)
 	return i, err
 }
@@ -456,7 +459,7 @@ func (q *Queries) LockProjectRule(ctx context.Context, arg LockProjectRuleParams
 }
 
 const platformSettings = `-- name: PlatformSettings :one
-SELECT id, window_start, window_end, cache_quota_gb, cache_retention_days, ignore_copied_scores, unrated_medium, policy, sign_images FROM platform_settings
+SELECT id, window_start, window_end, cache_quota_gb, cache_retention_days, ignore_copied_scores, unrated_medium, policy, sign_images, email_enabled, webhooks_enabled, builder_started_at FROM platform_settings
 `
 
 func (q *Queries) PlatformSettings(ctx context.Context) (PlatformSetting, error) {
@@ -472,6 +475,9 @@ func (q *Queries) PlatformSettings(ctx context.Context) (PlatformSetting, error)
 		&i.UnratedMedium,
 		&i.Policy,
 		&i.SignImages,
+		&i.EmailEnabled,
+		&i.WebhooksEnabled,
+		&i.BuilderStartedAt,
 	)
 	return i, err
 }
@@ -662,6 +668,21 @@ func (q *Queries) SaveImageCreated(ctx context.Context, arg SaveImageCreatedPara
 		arg.Digest,
 		arg.Created,
 	)
+	return err
+}
+
+const setBuilderSwitches = `-- name: SetBuilderSwitches :exec
+UPDATE platform_settings SET email_enabled = $1, webhooks_enabled = $2, builder_started_at = now()
+`
+
+type SetBuilderSwitchesParams struct {
+	EmailEnabled    bool
+	WebhooksEnabled bool
+}
+
+// What the builder was started with.
+func (q *Queries) SetBuilderSwitches(ctx context.Context, arg SetBuilderSwitchesParams) error {
+	_, err := q.db.Exec(ctx, setBuilderSwitches, arg.EmailEnabled, arg.WebhooksEnabled)
 	return err
 }
 

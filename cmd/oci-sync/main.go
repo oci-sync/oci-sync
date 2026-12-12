@@ -55,7 +55,9 @@ const usage = `usage: oci-sync <command>
   api                     serve the REST API
   builder                 run background work: pulls, scans, signing
   keygen                  print a new HPKE key pair for registry credentials
-  migrate [app-role]      apply migrations and grant the service role
+  init <dir>              make the certificates, keys and passwords of deploy/compose, once
+  migrate [app-role]      apply migrations and grant the service role; with
+                          OCISYNC_APP_PASSWORD, create it or set its password
   breakglass <username>   set the break-glass password, read from stdin
   htpasswd <username>     print a password file line for Zot, password from stdin
 `
@@ -75,6 +77,8 @@ func main() {
 		err = scan.ChildMain(os.Stdin, os.Stdout)
 	case len(args) == 1 && args[0] == "keygen":
 		err = runKeygen()
+	case len(args) == 2 && args[0] == "init":
+		err = runInit(args[1])
 	case (len(args) == 1 || len(args) == 2) && args[0] == "migrate":
 		err = runMigrate(ctx, args[1:])
 	case len(args) == 2 && args[0] == "breakglass":
@@ -100,7 +104,14 @@ func runMigrate(ctx context.Context, args []string) error {
 	if len(args) == 1 {
 		role = args[0]
 	}
-	return db.Migrate(ctx, url, role)
+	pw, err := config.AppPassword()
+	if err != nil {
+		return err
+	}
+	if pw != "" && role == "" {
+		return errors.New("OCISYNC_APP_PASSWORD needs the app role: migrate <app-role>")
+	}
+	return db.Migrate(ctx, url, role, pw)
 }
 
 func runBreakGlass(ctx context.Context, username string) error {
@@ -152,7 +163,10 @@ func runAPI(ctx context.Context) error {
 			return err
 		}
 	} else {
-		slog.Warn("no LDAP configured: only the break-glass account can sign in")
+		slog.Warn("LDAP is off: only the local administrator can sign in, and decides alone")
+	}
+	if err := bootstrapAdmin(ctx, store, cfg.Admin); err != nil {
+		return err
 	}
 
 	enc, err := encrypter(ctx, cfg.Secrets)
@@ -245,6 +259,9 @@ func runBuilder(ctx context.Context) error {
 	}
 	client, err := jobs.NewBuilder(store, conn, work)
 	if err != nil {
+		return err
+	}
+	if err := recordSwitches(ctx, store, client, cfg); err != nil {
 		return err
 	}
 	if err := client.Start(context.WithoutCancel(ctx)); err != nil {
@@ -391,9 +408,9 @@ func newWork(ctx context.Context, cfg *config.Config, store *db.Store, conn *reg
 	if s.NoSandbox {
 		slog.Warn("OCISYNC_SCAN_NO_SANDBOX is set: scanners run unconfined")
 	}
-	sender := &notify.Sender{Store: store, Secrets: conn.Secrets, Egress: eg, From: s.SMTPFrom,
+	sender := &notify.Sender{Store: store, Secrets: conn.Secrets, Egress: eg, From: s.SMTPFrom, Webhooks: s.Webhooks,
 		Options: egress.Options{Direct: s.WebhooksDirect, AllowPrivate: s.WebhooksDirect && s.WebhooksPrivate}}
-	if s.SMTPHost != "" {
+	if s.Email {
 		if sender.Mail, err = notify.NewMail(s.SMTPHost, int(s.SMTPPort), s.SMTPUser, s.SMTPPassword, s.SMTPTLS == "implicit", s.SMTPCA); err != nil {
 			return nil, fmt.Errorf("mail: %w", err)
 		}
@@ -415,9 +432,17 @@ func newWork(ctx context.Context, cfg *config.Config, store *db.Store, conn *reg
 }
 
 // newSigners connects the key services that are configured. Their keys never
-// leave them.
+// leave them. While signing is off there are none, and none is contacted.
 func newSigners(ctx context.Context, c config.Sign, eg *egress.Factory) (*signing.Signers, error) {
 	out := &signing.Signers{Backends: map[string]signing.Backend{}}
+	if !c.Enabled {
+		slog.Warn("signing is off (OCISYNC_SIGNING_ENABLED): admitted images are pushed unsigned, and their attestations too")
+		return out, nil
+	}
+	if c.KeyDir != "" {
+		slog.Warn("signing with key files: for testing only, the private keys are not in a key service", "dir", c.KeyDir)
+		out.Backends[signing.File] = &signing.FileBackend{Dir: c.KeyDir}
+	}
 	if c.VaultAddr != "" {
 		hc, err := eg.Client(egress.Options{Direct: true, AllowPrivate: true, CA: c.VaultCA})
 		if err != nil {
@@ -453,9 +478,6 @@ func newSigners(ctx context.Context, c config.Sign, eg *egress.Factory) (*signin
 	}
 	if c.PKCS11Socket != "" {
 		out.Backends[signing.PKCS11] = &signing.SocketBackend{Path: c.PKCS11Socket}
-	}
-	if len(out.Backends) == 0 {
-		slog.Warn("no key service is configured, so nothing can be signed or pushed")
 	}
 	return out, nil
 }

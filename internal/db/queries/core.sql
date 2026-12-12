@@ -15,6 +15,15 @@ VALUES ($1, 'local', 'Break-glass administrator', $2)
 ON CONFLICT (username) DO UPDATE SET password_hash = excluded.password_hash, disabled = false
 WHERE users.source = 'local'
 RETURNING *;
+-- name: LocalAccount :one
+SELECT * FROM users WHERE source = 'local';
+-- name: CreateLocalAdmin :one
+-- The first start's administrator. Another API replica may have made it first:
+-- then nothing is returned.
+INSERT INTO users (username, source, display_name, password_hash)
+VALUES ($1, 'local', 'Administrator', $2)
+ON CONFLICT DO NOTHING
+RETURNING *;
 -- name: DisableUser :exec
 UPDATE users SET disabled = true, directory_checked_at = now() WHERE id = $1;
 -- name: DeleteUserSessions :exec

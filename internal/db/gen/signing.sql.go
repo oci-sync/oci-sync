@@ -143,6 +143,72 @@ func (q *Queries) AllowedRegistries(ctx context.Context, projectID uuid.UUID) ([
 	return items, nil
 }
 
+const backfillByID = `-- name: BackfillByID :one
+SELECT id, requested_by, key_id, status, total, signed, attested, failed, message, created_at, started_at, finished_at FROM signing_backfills WHERE id = $1
+`
+
+func (q *Queries) BackfillByID(ctx context.Context, id uuid.UUID) (SigningBackfill, error) {
+	row := q.db.QueryRow(ctx, backfillByID, id)
+	var i SigningBackfill
+	err := row.Scan(
+		&i.ID,
+		&i.RequestedBy,
+		&i.KeyID,
+		&i.Status,
+		&i.Total,
+		&i.Signed,
+		&i.Attested,
+		&i.Failed,
+		&i.Message,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
+const backfillProgress = `-- name: BackfillProgress :exec
+UPDATE signing_backfills SET signed = signed + $2::integer, attested = attested + $3::integer,
+    failed = failed + $4::integer WHERE id = $1
+`
+
+type BackfillProgressParams struct {
+	ID       uuid.UUID
+	Signed   int32
+	Attested int32
+	Failed   int32
+}
+
+func (q *Queries) BackfillProgress(ctx context.Context, arg BackfillProgressParams) error {
+	_, err := q.db.Exec(ctx, backfillProgress,
+		arg.ID,
+		arg.Signed,
+		arg.Attested,
+		arg.Failed,
+	)
+	return err
+}
+
+const backfillTotal = `-- name: BackfillTotal :one
+SELECT (SELECT count(*) FROM (SELECT DISTINCT t.destination, t.digest FROM pushed_tags t WHERE t.missing_at IS NULL AND NOT EXISTS (
+        SELECT FROM signatures s WHERE s.destination = t.destination AND s.digest = t.digest AND s.missing_at IS NULL)) u)::integer AS images,
+    (SELECT count(*) FROM attestations a WHERE a.superseded_at IS NULL AND a.key_id IS NULL AND a.admitted AND EXISTS (
+        SELECT FROM pushed_tags t WHERE t.destination = a.destination AND t.digest = a.subject AND t.missing_at IS NULL))::integer AS attestations
+`
+
+type BackfillTotalRow struct {
+	Images       int32
+	Attestations int32
+}
+
+// What a backfill has to do: images to sign, and attestations to sign again.
+func (q *Queries) BackfillTotal(ctx context.Context) (BackfillTotalRow, error) {
+	row := q.db.QueryRow(ctx, backfillTotal)
+	var i BackfillTotalRow
+	err := row.Scan(&i.Images, &i.Attestations)
+	return i, err
+}
+
 const claimSigningTest = `-- name: ClaimSigningTest :one
 UPDATE signing_tests SET used_at = now()
 WHERE id = $1 AND requested_by = $2 AND status = 'passed' AND used_at IS NULL AND finished_at > now() - interval '1 hour' RETURNING id, requested_by, source, ref, chain, status, message, created_at, finished_at, used_at
@@ -197,6 +263,36 @@ func (q *Queries) ClaimTrustTest(ctx context.Context, arg ClaimTrustTestParams) 
 		&i.CreatedAt,
 		&i.FinishedAt,
 		&i.UsedAt,
+	)
+	return i, err
+}
+
+const createBackfill = `-- name: CreateBackfill :one
+INSERT INTO signing_backfills (requested_by, key_id, total) VALUES ($1, $2, $3) RETURNING id, requested_by, key_id, status, total, signed, attested, failed, message, created_at, started_at, finished_at
+`
+
+type CreateBackfillParams struct {
+	RequestedBy *uuid.UUID
+	KeyID       uuid.UUID
+	Total       int32
+}
+
+func (q *Queries) CreateBackfill(ctx context.Context, arg CreateBackfillParams) (SigningBackfill, error) {
+	row := q.db.QueryRow(ctx, createBackfill, arg.RequestedBy, arg.KeyID, arg.Total)
+	var i SigningBackfill
+	err := row.Scan(
+		&i.ID,
+		&i.RequestedBy,
+		&i.KeyID,
+		&i.Status,
+		&i.Total,
+		&i.Signed,
+		&i.Attested,
+		&i.Failed,
+		&i.Message,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
 	)
 	return i, err
 }
@@ -404,6 +500,36 @@ func (q *Queries) EnabledTrustPolicies(ctx context.Context) ([]TrustPolicy, erro
 		return nil, err
 	}
 	return items, nil
+}
+
+const finishBackfill = `-- name: FinishBackfill :one
+UPDATE signing_backfills SET status = $2, message = $3, finished_at = now() WHERE id = $1 AND status IN ('queued', 'running') RETURNING id, requested_by, key_id, status, total, signed, attested, failed, message, created_at, started_at, finished_at
+`
+
+type FinishBackfillParams struct {
+	ID      uuid.UUID
+	Status  string
+	Message string
+}
+
+func (q *Queries) FinishBackfill(ctx context.Context, arg FinishBackfillParams) (SigningBackfill, error) {
+	row := q.db.QueryRow(ctx, finishBackfill, arg.ID, arg.Status, arg.Message)
+	var i SigningBackfill
+	err := row.Scan(
+		&i.ID,
+		&i.RequestedBy,
+		&i.KeyID,
+		&i.Status,
+		&i.Total,
+		&i.Signed,
+		&i.Attested,
+		&i.Failed,
+		&i.Message,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+	)
+	return i, err
 }
 
 const finishSigningTest = `-- name: FinishSigningTest :exec
@@ -637,6 +763,30 @@ func (q *Queries) LastPush(ctx context.Context, arg LastPushParams) (PushHistory
 		&i.Repackaged,
 		&i.RunID,
 		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const latestBackfill = `-- name: LatestBackfill :one
+SELECT id, requested_by, key_id, status, total, signed, attested, failed, message, created_at, started_at, finished_at FROM signing_backfills ORDER BY created_at DESC, id LIMIT 1
+`
+
+func (q *Queries) LatestBackfill(ctx context.Context) (SigningBackfill, error) {
+	row := q.db.QueryRow(ctx, latestBackfill)
+	var i SigningBackfill
+	err := row.Scan(
+		&i.ID,
+		&i.RequestedBy,
+		&i.KeyID,
+		&i.Status,
+		&i.Total,
+		&i.Signed,
+		&i.Attested,
+		&i.Failed,
+		&i.Message,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
 	)
 	return i, err
 }
@@ -1355,6 +1505,30 @@ func (q *Queries) SigningTestByID(ctx context.Context, id uuid.UUID) (SigningTes
 	return i, err
 }
 
+const startBackfill = `-- name: StartBackfill :one
+UPDATE signing_backfills SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING id, requested_by, key_id, status, total, signed, attested, failed, message, created_at, started_at, finished_at
+`
+
+func (q *Queries) StartBackfill(ctx context.Context, id uuid.UUID) (SigningBackfill, error) {
+	row := q.db.QueryRow(ctx, startBackfill, id)
+	var i SigningBackfill
+	err := row.Scan(
+		&i.ID,
+		&i.RequestedBy,
+		&i.KeyID,
+		&i.Status,
+		&i.Total,
+		&i.Signed,
+		&i.Attested,
+		&i.Failed,
+		&i.Message,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
 const trustTestByID = `-- name: TrustTestByID :one
 SELECT id, requested_by, policy_id, spec, status, message, samples, created_at, finished_at, used_at FROM trust_tests WHERE id = $1
 `
@@ -1375,6 +1549,99 @@ func (q *Queries) TrustTestByID(ctx context.Context, id uuid.UUID) (TrustTest, e
 		&i.UsedAt,
 	)
 	return i, err
+}
+
+const unsignedDigests = `-- name: UnsignedDigests :many
+SELECT DISTINCT ON (t.destination, t.digest) t.destination, t.digest, t.media_type, t.size FROM pushed_tags t
+WHERE t.missing_at IS NULL AND NOT EXISTS (SELECT FROM signatures s WHERE s.destination = t.destination AND s.digest = t.digest AND s.missing_at IS NULL)
+  AND (t.destination, t.digest) > ($1::text, $2::text)
+ORDER BY t.destination, t.digest LIMIT 200
+`
+
+type UnsignedDigestsParams struct {
+	AfterDestination string
+	AfterDigest      string
+}
+
+type UnsignedDigestsRow struct {
+	Destination string
+	Digest      string
+	MediaType   string
+	Size        int64
+}
+
+// What was pushed while signing was off and is still tagged: no key of ours
+// signed it.
+func (q *Queries) UnsignedDigests(ctx context.Context, arg UnsignedDigestsParams) ([]UnsignedDigestsRow, error) {
+	rows, err := q.db.Query(ctx, unsignedDigests, arg.AfterDestination, arg.AfterDigest)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []UnsignedDigestsRow{}
+	for rows.Next() {
+		var i UnsignedDigestsRow
+		if err := rows.Scan(
+			&i.Destination,
+			&i.Digest,
+			&i.MediaType,
+			&i.Size,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const unsignedPushes = `-- name: UnsignedPushes :many
+SELECT DISTINCT t.destination, t.tag, t.digest FROM pushed_tags t
+WHERE t.project_id = $1 AND t.registry_id = $2 AND t.repository = $3 AND t.source = ANY($4::text[]) AND t.missing_at IS NULL
+  AND NOT EXISTS (SELECT FROM signatures s WHERE s.destination = t.destination AND s.digest = t.digest AND s.missing_at IS NULL)
+ORDER BY t.tag
+`
+
+type UnsignedPushesParams struct {
+	ProjectID  uuid.UUID
+	RegistryID uuid.UUID
+	Repository string
+	Sources    []string
+}
+
+type UnsignedPushesRow struct {
+	Destination string
+	Tag         string
+	Digest      string
+}
+
+// What an image was pushed as and is still tagged, that no key of ours signed:
+// it was pushed while signing was off.
+func (q *Queries) UnsignedPushes(ctx context.Context, arg UnsignedPushesParams) ([]UnsignedPushesRow, error) {
+	rows, err := q.db.Query(ctx, unsignedPushes,
+		arg.ProjectID,
+		arg.RegistryID,
+		arg.Repository,
+		arg.Sources,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []UnsignedPushesRow{}
+	for rows.Next() {
+		var i UnsignedPushesRow
+		if err := rows.Scan(&i.Destination, &i.Tag, &i.Digest); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateTrustPolicy = `-- name: UpdateTrustPolicy :one

@@ -25,7 +25,11 @@ type LDAP struct {
 }
 
 type Config struct {
-	DatabaseURL           string
+	DatabaseURL string
+	// Admin is the local account, created at the API's first start when no
+	// local account exists. Without a password, one is generated and logged
+	// once. With one, the account's password follows it.
+	Admin                 Admin
 	Listen, MetricsListen string
 	TLSCert, TLSKey       string
 	InsecureHTTP          bool
@@ -40,12 +44,18 @@ type Config struct {
 	Sign                  Sign
 }
 
-// Sign says which key services the builder may use. None is needed to start.
+type Admin struct{ Username, Password string }
+
+// Sign says whether the builder signs, and with which key services. Off, none
+// is contacted and none may be configured; on, at least one is.
 type Sign struct {
+	Enabled                   bool
 	VaultAddr, VaultTokenFile string
-	VaultCA                   []byte
-	AWS, Azure                bool
-	PKCS11Socket              string
+	// KeyDir holds PEM private keys, by file name: for testing only.
+	KeyDir       string
+	VaultCA      []byte
+	AWS, Azure   bool
+	PKCS11Socket string
 	// Attestation formats (notation, cosign) and the most days one is valid.
 	AttestNotation, AttestCosign bool
 	AttestDays                   int64
@@ -72,6 +82,8 @@ type Scan struct {
 	Checks                               string
 	Ecosystems                           []string
 
+	// Email and Webhooks switch notifications on. Off, nothing is sent there.
+	Email, Webhooks                                     bool
 	SMTPHost, SMTPUser, SMTPPassword, SMTPFrom, SMTPTLS string
 	SMTPPort                                            int64
 	SMTPCA                                              []byte
@@ -114,6 +126,9 @@ func DatabaseURL() (string, error) {
 	return v, err
 }
 
+// AppPassword is the password migrate gives the app role, if any.
+func AppPassword() (string, error) { return get("OCISYNC_APP_PASSWORD", "") }
+
 // Roles of the binary that Load configures.
 const (
 	API     = "api"
@@ -129,6 +144,42 @@ func Load(role string) (*Config, error) {
 			errs = append(errs, err)
 		}
 		return v
+	}
+	// set reports whether a variable was given at all.
+	set := func(name string) bool {
+		return os.Getenv("OCISYNC_"+name) != "" || os.Getenv("OCISYNC_"+name+"_FILE") != ""
+	}
+	// on reads a switch: true or false, off by default.
+	on := func(name string) bool {
+		switch v := g(name, "false"); v {
+		case "true":
+			return true
+		case "false":
+			return false
+		default:
+			errs = append(errs, fmt.Errorf("OCISYNC_%s must be true or false, not %q", name, v))
+			return false
+		}
+	}
+	// given lists the variables of a switched-off service that were set anyway:
+	// they would be ignored without a word.
+	given := func(switchName string, names ...string) {
+		var got []string
+		for _, n := range names {
+			if set(n) {
+				got = append(got, "OCISYNC_"+n)
+			}
+		}
+		if len(got) > 0 {
+			errs = append(errs, fmt.Errorf("%s: set, but OCISYNC_%s is not true; switch it on, or remove them", strings.Join(got, ", "), switchName))
+		}
+	}
+	// Reserved for services that are not available yet: they stay off.
+	if on("OIDC_ENABLED") {
+		errs = append(errs, errors.New("OCISYNC_OIDC_ENABLED: OIDC sign-in is not available yet (it is on the roadmap); set it to false"))
+	}
+	if on("DEPENDENCY_TRACK_ENABLED") {
+		errs = append(errs, errors.New("OCISYNC_DEPENDENCY_TRACK_ENABLED: Dependency-Track is not available yet (it is on the roadmap); set it to false"))
 	}
 	c := &Config{
 		Listen:        g("LISTEN", ":8443"),
@@ -208,16 +259,39 @@ func Load(role string) (*Config, error) {
 			FeedProject: g("FEED_PROJECT", "oci-sync-db"), FeedsDirect: g("FEEDS_DIRECT", "") == "true",
 			TrivyDB: g("FEED_TRIVY_DB", ""), JavaDB: g("FEED_TRIVY_JAVA_DB", ""), Checks: g("FEED_TRIVY_CHECKS", ""), OSV: g("FEED_OSV", ""), NVD: g("FEED_NVD", ""),
 			KEV: g("FEED_KEV", ""), EPSS: g("FEED_EPSS", ""), Ecosystems: list(g("FEED_OSV_ECOSYSTEMS", ""))}
-		c.Scan.SMTPHost, c.Scan.SMTPUser, c.Scan.SMTPPassword = g("SMTP_HOST", ""), g("SMTP_USER", ""), g("SMTP_PASSWORD", "")
-		c.Scan.SMTPFrom, c.Scan.SMTPTLS, c.Scan.SMTPPort, c.Scan.SMTPCA = g("SMTP_FROM", ""), g("SMTP_TLS", "starttls"), size("SMTP_PORT", "587"), pem("SMTP_CA_FILE")
-		c.Scan.WebhooksDirect, c.Scan.WebhooksPrivate = g("WEBHOOKS_DIRECT", "") == "true", g("WEBHOOKS_PRIVATE", "") == "true"
-		if c.Scan.SMTPHost != "" && (c.Scan.SMTPFrom == "" || c.Scan.SMTPTLS != "starttls" && c.Scan.SMTPTLS != "implicit") {
-			errs = append(errs, errors.New("OCISYNC_SMTP_FROM is required with OCISYNC_SMTP_HOST, and OCISYNC_SMTP_TLS is starttls or implicit"))
+		smtp := []string{"SMTP_HOST", "SMTP_PORT", "SMTP_TLS", "SMTP_FROM", "SMTP_USER", "SMTP_PASSWORD", "SMTP_CA_FILE"}
+		if c.Scan.Email = on("EMAIL_ENABLED"); c.Scan.Email {
+			c.Scan.SMTPHost, c.Scan.SMTPUser, c.Scan.SMTPPassword = g("SMTP_HOST", ""), g("SMTP_USER", ""), g("SMTP_PASSWORD", "")
+			c.Scan.SMTPFrom, c.Scan.SMTPTLS, c.Scan.SMTPPort, c.Scan.SMTPCA = g("SMTP_FROM", ""), g("SMTP_TLS", "starttls"), size("SMTP_PORT", "587"), pem("SMTP_CA_FILE")
+			if c.Scan.SMTPHost == "" || c.Scan.SMTPFrom == "" || c.Scan.SMTPTLS != "starttls" && c.Scan.SMTPTLS != "implicit" {
+				errs = append(errs, errors.New("OCISYNC_EMAIL_ENABLED=true needs OCISYNC_SMTP_HOST and OCISYNC_SMTP_FROM, and OCISYNC_SMTP_TLS is starttls or implicit"))
+			}
+		} else {
+			given("EMAIL_ENABLED", smtp...)
 		}
-		c.Sign = Sign{VaultAddr: g("SIGN_VAULT_ADDR", ""), VaultTokenFile: g("SIGN_VAULT_TOKEN_PATH", ""), VaultCA: pem("SIGN_VAULT_CA_FILE"),
-			AWS: g("SIGN_AWS_KMS", "") == "true", Azure: g("SIGN_AZURE", "") == "true", PKCS11Socket: g("SIGN_PKCS11_SOCKET", "")}
-		if (c.Sign.VaultAddr == "") != (c.Sign.VaultTokenFile == "") || c.Sign.VaultAddr != "" && !strings.HasPrefix(c.Sign.VaultAddr, "https://") {
-			errs = append(errs, errors.New("OCISYNC_SIGN_VAULT_ADDR must be https, and needs OCISYNC_SIGN_VAULT_TOKEN_PATH"))
+		if c.Scan.Webhooks = on("WEBHOOKS_ENABLED"); c.Scan.Webhooks {
+			c.Scan.WebhooksDirect, c.Scan.WebhooksPrivate = on("WEBHOOKS_DIRECT"), on("WEBHOOKS_PRIVATE")
+		} else {
+			given("WEBHOOKS_ENABLED", "WEBHOOKS_DIRECT", "WEBHOOKS_PRIVATE")
+		}
+		keys := []string{"SIGN_VAULT_ADDR", "SIGN_VAULT_TOKEN_PATH", "SIGN_VAULT_CA_FILE", "SIGN_KEY_DIR", "SIGN_AWS_KMS", "SIGN_AZURE", "SIGN_PKCS11_SOCKET"}
+		if c.Sign.Enabled = on("SIGNING_ENABLED"); c.Sign.Enabled {
+			c.Sign.VaultAddr, c.Sign.VaultTokenFile, c.Sign.VaultCA = g("SIGN_VAULT_ADDR", ""), g("SIGN_VAULT_TOKEN_PATH", ""), pem("SIGN_VAULT_CA_FILE")
+			c.Sign.KeyDir, c.Sign.AWS, c.Sign.Azure, c.Sign.PKCS11Socket = g("SIGN_KEY_DIR", ""), on("SIGN_AWS_KMS"), on("SIGN_AZURE"), g("SIGN_PKCS11_SOCKET", "")
+			if (c.Sign.VaultAddr == "") != (c.Sign.VaultTokenFile == "") || c.Sign.VaultAddr != "" && !strings.HasPrefix(c.Sign.VaultAddr, "https://") {
+				errs = append(errs, errors.New("OCISYNC_SIGN_VAULT_ADDR must be https, and needs OCISYNC_SIGN_VAULT_TOKEN_PATH"))
+			}
+			if c.Sign.KeyDir != "" {
+				if fi, err := os.Stat(c.Sign.KeyDir); err != nil || !fi.IsDir() {
+					errs = append(errs, errors.New("OCISYNC_SIGN_KEY_DIR must be a directory the builder can read"))
+				}
+			}
+			if c.Sign.VaultAddr == "" && c.Sign.KeyDir == "" && !c.Sign.AWS && !c.Sign.Azure && c.Sign.PKCS11Socket == "" {
+				errs = append(errs, errors.New("OCISYNC_SIGNING_ENABLED=true needs a key service: OCISYNC_SIGN_VAULT_ADDR (OpenBao or Vault transit), "+
+					"OCISYNC_SIGN_KEY_DIR (key files, for testing), OCISYNC_SIGN_AWS_KMS, OCISYNC_SIGN_AZURE or OCISYNC_SIGN_PKCS11_SOCKET"))
+			}
+		} else {
+			given("SIGNING_ENABLED", keys...)
 		}
 		for _, f := range list(g("ATTESTATION_FORMATS", "notation")) {
 			switch f {
@@ -280,7 +354,24 @@ func Load(role string) (*Config, error) {
 	case sec.Provider != "hpke" && sec.Provider != "vault" && sec.Provider != "awskms":
 		errs = append(errs, fmt.Errorf("unknown OCISYNC_SECRETS_PROVIDER %q", sec.Provider))
 	}
-	if url := g("LDAP_URL", ""); role == API && url != "" {
+	ldap := []string{"LDAP_URL", "LDAP_CA_FILE", "LDAP_BIND_DN", "LDAP_BIND_PASSWORD", "LDAP_BASE_DN", "LDAP_USER_FILTER", "LDAP_USERNAME_ATTR",
+		"LDAP_DISPLAY_NAME_ATTR", "LDAP_EMAIL_ATTR", "LDAP_GROUP_BASE_DN", "LDAP_GROUP_FILTER", "LDAP_MEMBER_FILTER", "LDAP_GROUP_NAME_ATTR"}
+	if role == API {
+		c.Admin = Admin{Username: strings.ToLower(strings.TrimSpace(g("ADMIN_USERNAME", "admin"))), Password: g("ADMIN_PASSWORD", "")}
+		if c.Admin.Username == "" || strings.ContainsAny(c.Admin.Username, " \t:") || len(c.Admin.Username) > 64 {
+			errs = append(errs, errors.New("OCISYNC_ADMIN_USERNAME is not a usable name"))
+		}
+		if c.Admin.Password != "" && len(c.Admin.Password) < 16 {
+			errs = append(errs, errors.New("OCISYNC_ADMIN_PASSWORD needs at least 16 characters"))
+		}
+	}
+	if role == API && !on("LDAP_ENABLED") {
+		given("LDAP_ENABLED", ldap...)
+	} else if role == API {
+		url := g("LDAP_URL", "")
+		if url == "" {
+			errs = append(errs, errors.New("OCISYNC_LDAP_ENABLED=true needs OCISYNC_LDAP_URL"))
+		}
 		l := &LDAP{
 			URL: url, CAFile: g("LDAP_CA_FILE", ""), BindDN: g("LDAP_BIND_DN", ""),
 			BindPassword: g("LDAP_BIND_PASSWORD", ""), BaseDN: g("LDAP_BASE_DN", ""),

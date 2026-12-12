@@ -77,6 +77,38 @@ func (q *Queries) CountOwners(ctx context.Context, projectID uuid.UUID) (int64, 
 	return count, err
 }
 
+const createLocalAdmin = `-- name: CreateLocalAdmin :one
+INSERT INTO users (username, source, display_name, password_hash)
+VALUES ($1, 'local', 'Administrator', $2)
+ON CONFLICT DO NOTHING
+RETURNING id, username, source, display_name, email, password_hash, disabled, directory_checked_at, created_at, group_dns
+`
+
+type CreateLocalAdminParams struct {
+	Username     string
+	PasswordHash *string
+}
+
+// The first start's administrator. Another API replica may have made it first:
+// then nothing is returned.
+func (q *Queries) CreateLocalAdmin(ctx context.Context, arg CreateLocalAdminParams) (User, error) {
+	row := q.db.QueryRow(ctx, createLocalAdmin, arg.Username, arg.PasswordHash)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Username,
+		&i.Source,
+		&i.DisplayName,
+		&i.Email,
+		&i.PasswordHash,
+		&i.Disabled,
+		&i.DirectoryCheckedAt,
+		&i.CreatedAt,
+		&i.GroupDns,
+	)
+	return i, err
+}
+
 const createProject = `-- name: CreateProject :one
 INSERT INTO projects (slug, display_name, description) VALUES ($1, $2, $3) RETURNING id, slug, display_name, description, archived_at, created_at, owners_only_rules, window_start, window_end, policy
 `
@@ -631,6 +663,28 @@ func (q *Queries) ListTokens(ctx context.Context, userID uuid.UUID) ([]ApiToken,
 		return nil, err
 	}
 	return items, nil
+}
+
+const localAccount = `-- name: LocalAccount :one
+SELECT id, username, source, display_name, email, password_hash, disabled, directory_checked_at, created_at, group_dns FROM users WHERE source = 'local'
+`
+
+func (q *Queries) LocalAccount(ctx context.Context) (User, error) {
+	row := q.db.QueryRow(ctx, localAccount)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Username,
+		&i.Source,
+		&i.DisplayName,
+		&i.Email,
+		&i.PasswordHash,
+		&i.Disabled,
+		&i.DirectoryCheckedAt,
+		&i.CreatedAt,
+		&i.GroupDns,
+	)
+	return i, err
 }
 
 const lockProject = `-- name: LockProject :one

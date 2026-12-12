@@ -95,6 +95,7 @@ func NewBuilder(store *db.Store, conn *registry.Connector, work *Work) (*Client,
 		river.AddWorker(w, &signingTestWorker{store: store, p: work.Pipeline})
 		river.AddWorker(w, &trustTestWorker{store: store, p: work.Pipeline})
 		river.AddWorker(w, &resignWorker{p: work.Pipeline})
+		river.AddWorker(w, &backfillWorker{p: work.Pipeline})
 		river.AddWorker(w, &reconcileWorker{store: store, p: work.Pipeline})
 		river.AddWorker(w, &reattestWorker{p: work.Pipeline})
 		queues[queueItems], queues[queueFeeds] = river.QueueConfig{MaxWorkers: 4}, river.QueueConfig{MaxWorkers: 1}

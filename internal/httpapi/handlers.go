@@ -61,7 +61,7 @@ func (s *server) GetSpec(context.Context, oas.GetSpecRequestObject) (oas.GetSpec
 }
 
 func toMe(p *authz.Principal) oas.Me {
-	me := oas.Me{Id: p.UserID, Username: p.Username, DisplayName: p.DisplayName,
+	me := oas.Me{Id: p.UserID, Username: p.Username, DisplayName: p.DisplayName, Evaluation: p.Evaluation,
 		PlatformRoles: []oas.PlatformRole{}, Projects: []oas.ProjectAccess{}}
 	if p.Admin {
 		me.PlatformRoles = append(me.PlatformRoles, oas.PlatformRole("platform_admin"))

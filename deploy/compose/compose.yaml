@@ -1,14 +1,19 @@
 # OCI Sync on a Docker host: README.md next to this file explains it.
 #
-# ./dev.sh up makes the certificates, keys and passwords in ./state and starts the
-# development stack. As a production baseline, every address outside comes from a
-# variable (in .env next to this file), and only postgres, api, builder and, for
-# signing, openbao-agent are started.
+# `docker compose up` is the minimal evaluation: OCI Sync, PostgreSQL and a Zot
+# registry, nothing else. Signing, mail, webhooks and LDAP are off; the API logs
+# the administrator's password once. init makes the certificates, keys and
+# passwords, once, in the volume "state".
+#
+# ./dev.sh up adds what development needs, in ./state: an upstream registry, a
+# directory and a mailbox (--profile dev), and with ./dev.sh up signing OpenBao and
+# its agent (--profile signing). As a production baseline, every address outside
+# comes from a variable, in .env next to this file.
 name: oci-sync-dev
 
 x-app: &app
   image: ${IMAGE:-oci-sync:dev}
-  user: "${APP_UID:-1000}:${APP_GID:-1000}"
+  user: "${APP_UID:-65532}:${APP_GID:-65532}"
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
@@ -20,91 +25,42 @@ x-common: &common
   OCISYNC_REGISTRY_HOST: ${REGISTRY_HOST:-zot.test:5000}
 
 services:
-  postgres:
-    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
-    environment: {POSTGRES_USER: owner, POSTGRES_DB: ocisync, POSTGRES_PASSWORD_FILE: /run/secrets/pg}
-    secrets: [pg]
-    volumes: ["pg:/var/lib/postgresql/data", "${STATE:-./state}/initdb.sql:/docker-entrypoint-initdb.d/role.sql:ro"]
-    healthcheck: {test: ["CMD", "pg_isready", "-U", "owner", "-d", "ocisync"], interval: 2s, retries: 30}
-    restart: unless-stopped
-
-  # The internal registry, for trying things. In production: REGISTRY_HOST.
-  zot:
-    image: ghcr.io/project-zot/zot:v2.1.23@sha256:9d3de83ac2099e6f4843045b4c9b65b7e8baf40f92d28f54906dee9d4d390fd7
-    user: "${APP_UID:-1000}:${APP_GID:-1000}"
-    command: ["serve", "/state/zot.json"]
-    volumes: ["${STATE:-./state}:/state:ro", "${STATE:-./state}/zot-data:/var/lib/registry"]
-    networks: {default: {aliases: [zot.test]}}
-    ports: ["127.0.0.1:5000:5000"]
-
-  # An upstream registry to try things with, without the internet.
-  upstream:
-    image: ghcr.io/project-zot/zot:v2.1.23@sha256:9d3de83ac2099e6f4843045b4c9b65b7e8baf40f92d28f54906dee9d4d390fd7
-    user: "${APP_UID:-1000}:${APP_GID:-1000}"
-    command: ["serve", "/state/upstream.json"]
-    volumes: ["${STATE:-./state}:/state:ro", "${STATE:-./state}/upstream-data:/var/lib/registry"]
-    networks: {default: {aliases: [upstream.test]}} # a source registry's host needs a dot
-    ports: ["127.0.0.1:5001:5000"]
-
-  # A directory to try things with: olivia, dave, rita, rene, adam and audrey. In production: LDAP_URL.
-  ldap:
-    image: glauth/glauth:v2.4.0@sha256:b3efd79fc32ac626ad1b18e36ab42fac2e2ac662454582fdfa21cc82efab786b
-    user: "${APP_UID:-1000}:${APP_GID:-1000}"
-    entrypoint: ["/app/glauth", "-c", "/state/glauth.cfg"]
-    volumes: ["${STATE:-./state}:/state:ro"]
-
-  # Reads mail. http://127.0.0.1:8025. In production: SMTP_HOST.
-  mail:
-    image: axllent/mailpit:v1.27@sha256:e22dce5b36f93c77082e204a3942fb6b283b7896e057458400a4c88344c3df68
-    environment: {MP_SMTP_TLS_CERT: /state/mail.pem, MP_SMTP_TLS_KEY: /state/mail.key}
-    user: "${APP_UID:-1000}:${APP_GID:-1000}"
-    volumes: ["${STATE:-./state}:/state:ro"]
-    ports: ["127.0.0.1:8025:8025"]
-
-  # The key service, for --profile signing: OpenBao's transit engine, compatible with
-  # Vault's. Its storage persists and it unseals itself, for development.
-  openbao:
-    image: openbao/openbao:2.7.2@sha256:5046911075e137e154ce49ab051502f4ec7cf367d484ae4a4dce665d9b90561f
-    profiles: [signing]
-    user: "${APP_UID:-1000}:${APP_GID:-1000}"
-    entrypoint: ["bao", "server", "-config=/state/openbao.hcl"]
-    environment: {BAO_ADDR: "https://127.0.0.1:8200", BAO_CACERT: /state/ca.pem, HOME: /tmp}
-    volumes: ["${STATE:-./state}:/state:ro", "${STATE:-./state}/openbao-data:/var/lib/openbao"]
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    restart: unless-stopped
-
-  # Signs in to OpenBao with an AppRole and keeps the builder's token fresh in
-  # ./state/agent/token. In production, BAO_ADDR is your OpenBao or Vault.
-  openbao-agent:
-    image: openbao/openbao:2.7.2@sha256:5046911075e137e154ce49ab051502f4ec7cf367d484ae4a4dce665d9b90561f
-    profiles: [signing]
-    user: "${APP_UID:-1000}:${APP_GID:-1000}"
-    entrypoint: ["bao", "agent", "-config=/state/openbao-agent.hcl"]
-    environment: {BAO_ADDR: "${BAO_ADDR:-https://openbao:8200}", BAO_CACERT: /state/ca.pem, HOME: /tmp}
-    volumes: ["${STATE:-./state}:/state:ro", "${STATE:-./state}/agent:/agent"]
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    tmpfs: ["/tmp:mode=1777,size=16m"]
-    restart: unless-stopped
-
-  # One-off commands: docker compose run --rm tool <command>
-  tool:
+  # Builds the image from this checkout the first time, unless IMAGE names one.
+  # Makes the state once; later starts leave it as it is.
+  init:
     <<: *app
     build: {context: ../.., target: oci-sync}
     restart: "no"
-    profiles: [tool]
-    command: ["keygen"]
-    volumes: ["${STATE:-./state}:/state:ro"]
+    command: ["init", "/home/nonroot"]
+    volumes: ["${STATE:-state}:/home/nonroot"]
 
+  postgres:
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    environment: {POSTGRES_USER: owner, POSTGRES_DB: ocisync, POSTGRES_PASSWORD_FILE: /state/pg.pw}
+    volumes: ["pg:/var/lib/postgresql/data", "${STATE:-state}:/state:ro"]
+    healthcheck: {test: ["CMD", "pg_isready", "-U", "owner", "-d", "ocisync"], interval: 2s, retries: 30}
+    depends_on: {init: {condition: service_completed_successfully}}
+    restart: unless-stopped
+
+  # The internal registry, for trying things. https://localhost:5000, user oci-sync,
+  # the password in /state/zot.pw. In production: REGISTRY_HOST.
+  zot:
+    image: ghcr.io/project-zot/zot:v2.1.23@sha256:9d3de83ac2099e6f4843045b4c9b65b7e8baf40f92d28f54906dee9d4d390fd7
+    user: "${APP_UID:-65532}:${APP_GID:-65532}"
+    command: ["serve", "/state/zot.json"]
+    volumes: ["${STATE:-state}:/state:ro", "${ZOT_DATA:-zot-data}:/home/nonroot"]
+    networks: {default: {aliases: [zot.test]}}
+    ports: ["127.0.0.1:5000:5000"]
+    depends_on: {init: {condition: service_completed_successfully}}
+    restart: unless-stopped
+
+  # Applies migrations, and creates the role that the API and the builder use.
   migrate:
     <<: *app
     restart: "no"
-    profiles: [tool]
     command: ["migrate", "oci_sync"]
-    environment: {OCISYNC_DATABASE_URL_FILE: /state/owner.url}
-    volumes: ["${STATE:-./state}:/state:ro"]
+    environment: {OCISYNC_DATABASE_URL_FILE: /state/owner.url, OCISYNC_APP_PASSWORD_FILE: /state/app.pw}
+    volumes: ["${STATE:-state}:/state:ro"]
     depends_on: {postgres: {condition: service_healthy}}
 
   api:
@@ -115,15 +71,21 @@ services:
       OCISYNC_HPKE_PUBLIC_KEY_FILE: /state/hpke.pub
       OCISYNC_TLS_CERT: /state/api.pem
       OCISYNC_TLS_KEY: /state/api.key
-      OCISYNC_LDAP_URL: ${LDAP_URL:-ldaps://ldap:3893}
-      OCISYNC_LDAP_CA_FILE: /state/ca.pem
-      OCISYNC_LDAP_BIND_DN: ${LDAP_BIND_DN:-cn=svc,ou=svc,dc=corp,dc=test}
-      OCISYNC_LDAP_BIND_PASSWORD_FILE: /state/ldap.pw
-      OCISYNC_LDAP_BASE_DN: ${LDAP_BASE_DN:-dc=corp,dc=test}
-      OCISYNC_LDAP_USER_FILTER: ${LDAP_USER_FILTER:-(&(objectClass=posixAccount)(uid=%s))}
-    volumes: ["${STATE:-./state}:/state:ro"]
+      # Created at the first start. Without a password file, the log shows a
+      # generated password once.
+      OCISYNC_ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      OCISYNC_ADMIN_PASSWORD_FILE: ${ADMIN_PASSWORD_FILE:-}
+      # Off: the administrator is the only account, and acts alone.
+      OCISYNC_LDAP_ENABLED: ${LDAP_ENABLED:-false}
+      OCISYNC_LDAP_URL: ${LDAP_URL:-}
+      OCISYNC_LDAP_CA_FILE: ${LDAP_URL:+/state/ca.pem}
+      OCISYNC_LDAP_BIND_DN: ${LDAP_BIND_DN:-}
+      OCISYNC_LDAP_BIND_PASSWORD_FILE: ${LDAP_URL:+/state/ldap.pw}
+      OCISYNC_LDAP_BASE_DN: ${LDAP_BASE_DN:-}
+      OCISYNC_LDAP_USER_FILTER: ${LDAP_USER_FILTER:-}
+    volumes: ["${STATE:-state}:/state:ro"]
     ports: ["${API_LISTEN:-127.0.0.1:8443}:8443"]
-    depends_on: {postgres: {condition: service_healthy}}
+    depends_on: {migrate: {condition: service_completed_successfully}}
 
   builder:
     <<: *app
@@ -134,26 +96,98 @@ services:
       OCISYNC_REGISTRY_USER: ${REGISTRY_USER:-oci-sync}
       OCISYNC_REGISTRY_PASSWORD_FILE: /state/zot.pw
       OCISYNC_REGISTRY_CA_FILE: /state/ca.pem
-      OCISYNC_DATA_DIR: /data
-      # The agent of --profile signing keeps this token fresh. Without it, a
-      # platform admin turns signing off, or nothing is pushed.
-      OCISYNC_SIGN_VAULT_ADDR: ${BAO_ADDR:-https://openbao:8200}
-      OCISYNC_SIGN_VAULT_TOKEN_PATH: /agent/token
-      OCISYNC_SIGN_VAULT_CA_FILE: /state/ca.pem
+      OCISYNC_DATA_DIR: /home/nonroot
+      # Off: admitted images and their attestations are pushed unsigned. On, with
+      # a key service: SIGN_KEY_DIR=/state/signing for the key file init made (for
+      # testing), or BAO_ADDR for OpenBao or Vault transit, whose token the agent
+      # of --profile signing keeps fresh.
+      OCISYNC_SIGNING_ENABLED: ${SIGNING_ENABLED:-false}
+      OCISYNC_SIGN_KEY_DIR: ${SIGN_KEY_DIR:-}
+      OCISYNC_SIGN_VAULT_ADDR: ${BAO_ADDR:-}
+      OCISYNC_SIGN_VAULT_TOKEN_PATH: ${BAO_ADDR:+/agent/token}
+      OCISYNC_SIGN_VAULT_CA_FILE: ${BAO_ADDR:+/state/ca.pem}
       OCISYNC_ATTESTATION_FORMATS: ${ATTESTATION_FORMATS:-notation,cosign}
-      OCISYNC_SMTP_HOST: ${SMTP_HOST:-mail}
-      OCISYNC_SMTP_PORT: ${SMTP_PORT:-1025}
-      OCISYNC_SMTP_FROM: ${SMTP_FROM:-oci-sync@corp.test}
-      OCISYNC_SMTP_CA_FILE: /state/ca.pem
+      OCISYNC_EMAIL_ENABLED: ${EMAIL_ENABLED:-false}
+      OCISYNC_SMTP_HOST: ${SMTP_HOST:-}
+      OCISYNC_SMTP_PORT: ${SMTP_PORT:-}
+      OCISYNC_SMTP_FROM: ${SMTP_FROM:-}
+      OCISYNC_SMTP_CA_FILE: ${SMTP_HOST:+/state/ca.pem}
+      OCISYNC_WEBHOOKS_ENABLED: ${WEBHOOKS_ENABLED:-false}
       # A laptop has no corporate proxy. In production: PROXY_URL, and DIRECT=false.
       OCISYNC_PROXY_URL: ${PROXY_URL:-}
       OCISYNC_FEEDS_DIRECT: ${DIRECT:-true}
       OCISYNC_MAVEN_DIRECT: ${DIRECT:-true}
-    volumes: ["${STATE:-./state}:/state:ro", "${STATE:-./state}/builder-data:/data", "${STATE:-./state}/agent:/agent:ro"]
-    depends_on: {postgres: {condition: service_healthy}}
+    volumes: ["${STATE:-state}:/state:ro", "${BUILDER_DATA:-builder-data}:/home/nonroot", "${AGENT:-agent}:/agent:ro"]
+    depends_on: {migrate: {condition: service_completed_successfully}}
+
+  # An upstream registry to try things with, without the internet.
+  upstream:
+    image: ghcr.io/project-zot/zot:v2.1.23@sha256:9d3de83ac2099e6f4843045b4c9b65b7e8baf40f92d28f54906dee9d4d390fd7
+    profiles: [dev]
+    user: "${APP_UID:-65532}:${APP_GID:-65532}"
+    command: ["serve", "/state/upstream.json"]
+    volumes: ["${STATE:-state}:/state:ro", "${UPSTREAM_DATA:-upstream-data}:/home/nonroot"]
+    networks: {default: {aliases: [upstream.test]}} # a source registry's host needs a dot
+    ports: ["127.0.0.1:5001:5000"]
+
+  # A directory to try things with: olivia, dave, rita, rene, adam and audrey. In production: LDAP_URL.
+  ldap:
+    image: glauth/glauth:v2.4.0@sha256:b3efd79fc32ac626ad1b18e36ab42fac2e2ac662454582fdfa21cc82efab786b
+    profiles: [dev]
+    user: "${APP_UID:-65532}:${APP_GID:-65532}"
+    entrypoint: ["/app/glauth", "-c", "/state/glauth.cfg"]
+    volumes: ["${STATE:-state}:/state:ro"]
+
+  # Reads mail. http://127.0.0.1:8025. In production: SMTP_HOST.
+  mail:
+    image: axllent/mailpit:v1.27@sha256:e22dce5b36f93c77082e204a3942fb6b283b7896e057458400a4c88344c3df68
+    profiles: [dev]
+    environment: {MP_SMTP_TLS_CERT: /state/mail.pem, MP_SMTP_TLS_KEY: /state/mail.key}
+    user: "${APP_UID:-65532}:${APP_GID:-65532}"
+    volumes: ["${STATE:-state}:/state:ro"]
+    ports: ["127.0.0.1:8025:8025"]
+
+  # The key service, for --profile signing: OpenBao's transit engine, compatible with
+  # Vault's. Its storage persists and it unseals itself, for development.
+  openbao:
+    image: openbao/openbao:2.7.2@sha256:5046911075e137e154ce49ab051502f4ec7cf367d484ae4a4dce665d9b90561f
+    profiles: [signing]
+    user: "${APP_UID:-65532}:${APP_GID:-65532}"
+    entrypoint: ["bao", "server", "-config=/state/openbao.hcl"]
+    environment: {BAO_ADDR: "https://127.0.0.1:8200", BAO_CACERT: /state/ca.pem, HOME: /tmp}
+    volumes: ["${STATE:-state}:/state:ro", "${OPENBAO_DATA:-openbao-data}:/var/lib/openbao"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  # Signs in to OpenBao with an AppRole and keeps the builder's token fresh in
+  # /agent/token. In production, BAO_ADDR is your OpenBao or Vault.
+  openbao-agent:
+    image: openbao/openbao:2.7.2@sha256:5046911075e137e154ce49ab051502f4ec7cf367d484ae4a4dce665d9b90561f
+    profiles: [signing]
+    user: "${APP_UID:-65532}:${APP_GID:-65532}"
+    entrypoint: ["bao", "agent", "-config=/state/openbao-agent.hcl"]
+    environment: {BAO_ADDR: "${BAO_ADDR:-https://openbao:8200}", BAO_CACERT: /state/ca.pem, HOME: /tmp}
+    volumes: ["${STATE:-state}:/state:ro", "${AGENT:-agent}:/agent"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:mode=1777,size=16m"]
+    restart: unless-stopped
+
+  # One-off commands: docker compose run --rm tool <command>
+  tool:
+    <<: *app
+    restart: "no"
+    profiles: [tool]
+    command: ["keygen"]
+    volumes: ["${STATE:-state}:/state:ro"]
 
 volumes:
   pg: {}
-
-secrets:
-  pg: {file: "${STATE:-./state}/pg.pw"}
+  state: {}
+  zot-data: {}
+  builder-data: {}
+  agent: {}
+  upstream-data: {}
+  openbao-data: {}

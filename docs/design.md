@@ -101,6 +101,7 @@ flowchart TD
 | D18 | Risk acceptances are **VEX statements**. The requester picks the status: `affected` (the risk is accepted), `not_affected` with an OpenVEX justification, or `fixed`. Each is validated the same way. `under_investigation` is never chosen: an open request is exported with it. `GET /projects/{id}/vex` exports OpenVEX 0.2.0 or CycloneDX 1.6 VEX of the validated, unexpired entries and the open requests. Each admission attestation that relies on accepted risks comes with a signed OpenVEX in-toto attestation, named in its `vex` | Decided on 2026-12-11 (US-04). Other tools (Dependency-Track, Trivy) read the acceptances without a redesign. Trivy's `--vex oci` reads OpenVEX only as an in-toto attestation, so the referrer is one, signed like the admission attestation. Cost: one more referrer per renewal, and Trivy reads it unverified. |
 | D19 | The SBOM is **CycloneDX JSON**, from syft; SPDX JSON is made as well only when `OCISYNC_SBOM_FORMATS` lists it. Each is attached to its platform image as a referrer, and the admission attestation names it by digest | Decided on 2026-12-11 (US-05). Dependency-Track and most tools read CycloneDX; the VEX export (D18) and the image page already use it. |
 | D20 | **Two deployment targets, one image**: `deploy/compose/` and `deploy/helm/oci-sync/`. Compose is the development stack and, with every address outside in `.env`, a documented baseline for one host. OpenBao and its agent are in its `signing` profile; the default stack has no key service. Helm's getting started is a test-cluster quickstart (`deploy/helm/quickstart/`) that runs PostgreSQL, Zot and a directory next to the chart | Decided on 2026-12-11 (US-C1). The Compose OpenBao keeps raft storage and unseals itself rather than run `-dev`, which keeps everything in memory and would lose the signing key at every restart. Scheduling stays River periodic jobs (D13): there is no CronJob. |
+| D21 | **Every service outside has a switch, off by default**: `OCISYNC_SIGNING_ENABLED`, `OCISYNC_LDAP_ENABLED`, `OCISYNC_EMAIL_ENABLED`, `OCISYNC_WEBHOOKS_ENABLED`, and the reserved `OCISYNC_OIDC_ENABLED` and `OCISYNC_DEPENDENCY_TRACK_ENABLED`, which refuse `true`. A setting of a service whose switch is off, or a switch without what it needs, stops startup. Signing is no longer switched in the interface: the builder writes its switch to `platform_settings` at startup and audits a change. Off, the SBOM, VEX and admission attestation are still pushed, unsigned, with `"signed": false`, and a backfill job signs them later by digest. Without a directory, the local administrator acts alone, its self-decisions audited as `evaluationMode`. `oci-sync init` makes an evaluation's state, a test-only key file included | Decided on 2026-12-11 (US-C2). `docker compose up` must need nothing but PostgreSQL and a registry, and a service that is off must never be contacted. A switch in the configuration, not the database, is what an operator can see and review. Cost: four-eyes risk decisions need the directory; the key file is for testing only. |
 
 **D15, Trivy.** Trivy had a supply-chain compromise in March 2026
 (GHSA-69fq-xp46-6x23, GO-2026-4919). The affected Go module range is
@@ -116,7 +117,7 @@ Each resolution below was accepted on 2026-11-29. **Q** marks the ones that were
 
 | # | Conflict | Resolution |
 |---|---|---|
-| C1 **Q** | "Sign if unsigned" means an image with an upstream signature carries no signature of ours. Admission must then trust every upstream identity, and our signature does not prove the gate passed. | **Always add our Notation signature** after the gate and keep upstream ones. Changed on 2026-12-01: a platform admin can turn signing off, see 85a. |
+| C1 **Q** | "Sign if unsigned" means an image with an upstream signature carries no signature of ours. Admission must then trust every upstream identity, and our signature does not prove the gate passed. | **Always add our Notation signature** after the gate and keep upstream ones. Changed on 2026-12-01: a platform admin can turn signing off, see 85a. Changed on 2026-12-11: it is a configuration switch, off by default (D21). |
 | C2 **Q** | "Digest unchanged" and "architecture filter": dropping platforms changes the index digest. Pushing the full index would ship unscanned platforms. | With a filter, push the selected **platform manifests**, unchanged. One platform: the tag points at it. Several: `tag-<arch>`. Without a filter, push the whole index and scan every platform. |
 | C3 **Q** | Charts: "never render" and "trivy config": Trivy renders Helm templates to check them (confirmed in phase 6). | Allow an in-memory render with default values **inside the scan child only**. Output is discarded and never used to find images. |
 | C4 **Q** | "Severity = highest reported by any source" and "NVD is enrichment only". If NVD counts, many distro-Low CVEs become blocking. | NVD sets severity **only when no detecting source gives one**. |
@@ -328,12 +329,15 @@ Signing, trust and push (phase 6):
 85. Kyverno cannot pin the signer's name, only the CA. The CA that issues signing
     certificates should issue nothing else.
 
-85a. Signing is a platform setting, on by default. Off leaves out only our
-    signature: the gate, its second evaluation before the tag, and trust policies
-    stay. Changing it takes the lock that a rotation takes, so a push finishes
-    under the setting it was decided with, or is tried again. Nothing is signed
-    while it is off, re-signing included. An unsigned image is never signed just
-    because signing is on again: it goes through the gate first.
+85a. Signing is a switch of the builder's configuration, off by default (D21;
+    until 2026-12-11 a platform setting, on by default). Off leaves out only our
+    signatures: the gate, its second evaluation before the tag, and trust
+    policies stay. The builder records it at startup under the lock that a
+    rotation takes, so a push finishes under the setting it was decided with, or
+    is tried again. Nothing is signed while it is off, re-signing included. When
+    it is on again, the backfill signs what was admitted unsigned, by digest,
+    without the gate: the gate already passed it, and what it relied on is
+    checked again by the attestation's renewal.
 
 Interface, dashboard, search and firewall allowlist (phase 7):
 
@@ -389,9 +393,9 @@ Deployment (phase 8):
     referrer before the tag, like the signature (D8). It is signed with
     Notation, as a DSSE envelope in a Sigstore bundle (cosign), or both. The
     company key is the platform's active signing key, wherever it is kept.
-104. With signing turned off (85a), nothing is attested. Attestations already
-    issued are not renewed and expire, so a cluster that requires one stops
-    admitting those images.
+104. With signing off (85a), attestations are still issued and renewed, unsigned,
+    with `"signed": false` and no key. A cluster that requires a signed one does
+    not admit those images; the backfill issues signed ones, which supersede them.
 105. cosign verifies a key's signature as ECDSA P-256 with SHA-256, and RSA
     only as PKCS#1 v1.5, while OCI Sync signs with RSA-PSS. With the cosign
     format on, the builder refuses any active key but ECDSA P-256.
@@ -441,11 +445,22 @@ Deployment (phase 8):
     can be downloaded, and is no longer attached.
 118. The Compose OpenBao Agent signs in with an AppRole that may only sign,
     and writes the builder's token to `state/agent/token`, which the builder
-    reads before each signature. The builder is always configured for it: without
-    the `signing` profile there is no token, and signing must be turned off.
+    reads before each signature. The builder reads it only with
+    `SIGNING_ENABLED=true`, which `./dev.sh up signing` sets.
 119. The quickstart's services keep their data in `emptyDir` and are not
     hardened beyond the restricted Pod Security standard. It assumes the
     namespace `oci-sync` and the release name `oci-sync`.
+120. US-C2: the evaluation's state (certificates, passwords, the HPKE pair, a
+    test-only signing key and its chain) is made once by `oci-sync init`, which
+    never replaces a file. The evaluation key is a PEM file the builder reads
+    for each signature; its CA is made with it and its private key is not kept.
+121. Without a directory, the local administrator may own projects and decide on
+    its own risk requests, a known exploited CVE included, alone. Each such
+    decision is audited with `evaluationMode`. With LDAP on, four eyes return.
+122. A backfill signs the pushed tags of every admitted image that no live key
+    of ours signed, and re-issues its unsigned attestations. One runs at a time;
+    it stops when signing is turned off or the active key changes, and can be
+    started again: what it signed stays signed.
 
 ## 5. Data model
 

@@ -439,6 +439,15 @@ func (s *server) decideRisk(ctx context.Context, project, id uuid.UUID, validate
 		me, now := principal(ctx).UserID, time.Now()
 		e, a := risk.FromRow(row, validators), rowAssessment(latest)
 		before := auditEntry(row, a)
+		// Without a directory, the one account decides alone; the record says so.
+		alone := principal(ctx).Evaluation
+		after := func() audit.State {
+			st := auditEntry(row, a)
+			if alone {
+				st["evaluationMode"] = true
+			}
+			return st
+		}
 
 		conflict := func(err error) error {
 			switch {
@@ -450,7 +459,7 @@ func (s *server) decideRisk(ctx context.Context, project, id uuid.UUID, validate
 			return apiError{http.StatusConflict, "decided", err.Error()}
 		}
 		if !validate {
-			if err := e.Reject(me); err != nil {
+			if err := e.Reject(me); err != nil && !(alone && errors.Is(err, risk.ErrOwn)) {
 				return nil, conflict(err)
 			}
 			if err := q.SetRiskState(ctx, gen.SetRiskStateParams{ID: id, State: risk.Rejected, ExpiresOn: row.ExpiresOn}); err != nil {
@@ -467,7 +476,7 @@ func (s *server) decideRisk(ctx context.Context, project, id uuid.UUID, validate
 				return nil, err
 			}
 			row.State = risk.Rejected
-			return &audit.Entry{Project: &project, Action: "risk.rejected", Target: row.Vuln, Before: before, After: auditEntry(row, a)}, nil
+			return &audit.Entry{Project: &project, Action: "risk.rejected", Target: row.Vuln, Before: before, After: after()}, nil
 		}
 
 		adjusted := false
@@ -482,7 +491,12 @@ func (s *server) decideRisk(ctx context.Context, project, id uuid.UUID, validate
 		if err != nil {
 			return nil, err
 		}
-		next, err := e.Validate(me, adjusted, risk.NeedsSecond(p, kev || row.Kev, scan.Severity(row.Severity)), now)
+		var next string
+		if alone {
+			next, err = e.ValidateAlone(now)
+		} else {
+			next, err = e.Validate(me, adjusted, risk.NeedsSecond(p, kev || row.Kev, scan.Severity(row.Severity)), now)
+		}
 		if err != nil {
 			return nil, conflict(err)
 		}
@@ -526,7 +540,7 @@ func (s *server) decideRisk(ctx context.Context, project, id uuid.UUID, validate
 				return nil, err
 			}
 		}
-		return &audit.Entry{Project: &project, Action: "risk.validated", Target: row.Vuln, Before: before, After: auditEntry(row, a)}, nil
+		return &audit.Entry{Project: &project, Action: "risk.validated", Target: row.Vuln, Before: before, After: after()}, nil
 	})
 }
 
@@ -589,6 +603,12 @@ func (s *server) ListMyDecisions(ctx context.Context, _ oas.ListMyDecisionsReque
 		}
 		for _, row := range rows {
 			e := s.toEntry(row, p, now)
+			if me.Evaluation { // one validation is enough, its own requests included
+				if e.Status == risk.Pending || e.Status == risk.PendingSecond {
+					out = append(out, e)
+				}
+				continue
+			}
 			open := e.Status == risk.Pending || e.Status == risk.PendingSecond || e.NeedsSecond
 			if open && row.RiskEntry.RequestedBy != me.UserID && !slices.Contains(row.ValidatorIds, me.UserID) {
 				out = append(out, e)

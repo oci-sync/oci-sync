@@ -101,7 +101,7 @@ type AddAttestationParams struct {
 	Admitted        bool
 	Risks           []uuid.UUID
 	Findings        []byte
-	KeyID           uuid.UUID
+	KeyID           *uuid.UUID
 	Manifest        string
 	Signature       string
 	Bundle          string
@@ -197,7 +197,8 @@ func (q *Queries) AttestationsOf(ctx context.Context, arg AttestationsOfParams) 
 const attestationsToCheck = `-- name: AttestationsToCheck :many
 SELECT a.id, a.destination, a.subject FROM attestations a
 WHERE a.superseded_at IS NULL AND (a.destination, a.subject) > ($1::text, $2::text)
-  AND EXISTS (SELECT FROM signatures s WHERE s.destination = a.destination AND s.digest = a.subject AND s.missing_at IS NULL)
+  AND (EXISTS (SELECT FROM signatures s WHERE s.destination = a.destination AND s.digest = a.subject AND s.missing_at IS NULL)
+    OR EXISTS (SELECT FROM pushed_tags t WHERE t.destination = a.destination AND t.digest = a.subject AND t.missing_at IS NULL))
 ORDER BY a.destination, a.subject LIMIT 200
 `
 
@@ -325,4 +326,45 @@ type SupersedeAttestationParams struct {
 func (q *Queries) SupersedeAttestation(ctx context.Context, arg SupersedeAttestationParams) error {
 	_, err := q.db.Exec(ctx, supersedeAttestation, arg.ID, arg.SupersededReason)
 	return err
+}
+
+const unsignedAttestations = `-- name: UnsignedAttestations :many
+SELECT a.id, a.destination, a.subject FROM attestations a
+WHERE a.superseded_at IS NULL AND a.key_id IS NULL AND a.admitted
+  AND (a.destination, a.subject) > ($1::text, $2::text)
+  AND EXISTS (SELECT FROM pushed_tags t WHERE t.destination = a.destination AND t.digest = a.subject AND t.missing_at IS NULL)
+ORDER BY a.destination, a.subject LIMIT 200
+`
+
+type UnsignedAttestationsParams struct {
+	AfterDestination string
+	AfterSubject     string
+}
+
+type UnsignedAttestationsRow struct {
+	ID          uuid.UUID
+	Destination string
+	Subject     string
+}
+
+// Admissions attested while signing was off, still current, of images still in
+// the internal registry.
+func (q *Queries) UnsignedAttestations(ctx context.Context, arg UnsignedAttestationsParams) ([]UnsignedAttestationsRow, error) {
+	rows, err := q.db.Query(ctx, unsignedAttestations, arg.AfterDestination, arg.AfterSubject)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []UnsignedAttestationsRow{}
+	for rows.Next() {
+		var i UnsignedAttestationsRow
+		if err := rows.Scan(&i.ID, &i.Destination, &i.Subject); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

@@ -1,5 +1,6 @@
 {{- $ctx := dict "root" . "component" "api" -}}
 {{- $name := printf "%s-api" (include "oci-sync.name" .) -}}
+{{- include "oci-sync.switches" . -}}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -56,11 +57,13 @@ spec:
             {{- $_ := set $env "TLS_CERT" "/etc/oci-sync/tls/tls.crt" }}
             {{- $_ := set $env "TLS_KEY" "/etc/oci-sync/tls/tls.key" }}
             {{- $_ := set $env "TRUSTED_PROXIES" (join "," .Values.api.trustedProxies) }}
-            {{- with .Values.ldap }}
-            {{- if .url }}
+            {{- $_ := set $env "ADMIN_USERNAME" .Values.auth.admin.username }}
+            {{- with .Values.auth.ldap }}
+            {{- $_ := set $env "LDAP_ENABLED" (ternary "true" "false" .enabled) }}
+            {{- if .enabled }}
             {{- $_ := set $env "LDAP_URL" .url }}
-            {{- $_ := set $env "LDAP_BIND_DN" (required "ldap.bindDN is required" .bindDN) }}
-            {{- $_ := set $env "LDAP_BASE_DN" (required "ldap.baseDN is required" .baseDN) }}
+            {{- $_ := set $env "LDAP_BIND_DN" (required "auth.ldap.bindDN is required" .bindDN) }}
+            {{- $_ := set $env "LDAP_BASE_DN" (required "auth.ldap.baseDN is required" .baseDN) }}
             {{- $_ := set $env "LDAP_USER_FILTER" .userFilter }}
             {{- $_ := set $env "LDAP_USERNAME_ATTR" .usernameAttr }}
             {{- $_ := set $env "LDAP_DISPLAY_NAME_ATTR" .displayNameAttr }}

@@ -1,9 +1,24 @@
 OCI Sync {{ .Chart.AppVersion }} is installed.
 
-First sign-in: set the break-glass password, then sign in as that user and grant
-the platform admin role to someone in the directory.
+First sign-in: the local administrator, {{ .Values.auth.admin.username }}.
+{{- if has "ADMIN_PASSWORD" .Values.api.secretKeys }} Its password is ADMIN_PASSWORD
+in {{ .Values.api.existingSecret }}.
+{{- else }} Its password is generated at the first start
+and shown only then, in the log:
 
-  kubectl -n {{ .Release.Namespace }} exec -i deploy/{{ include "oci-sync.name" . }}-api -- /oci-sync breakglass breakglass
+  kubectl -n {{ .Release.Namespace }} logs -l app.kubernetes.io/instance={{ .Release.Name }},app.kubernetes.io/component=api --tail=-1 | grep password
+{{- end }}
+{{- if .Values.auth.ldap.enabled }}
+Then grant the platform admin role to someone in the directory.
+{{- else }}
+
+auth.ldap.enabled is false: the administrator is the only account, and decides alone.
+{{- end }}
+{{- if not .Values.signing.enabled }}
+
+Evaluation mode: signing disabled, admitted images cannot be verified in production.
+signing.enabled and a key service turn it on; a backfill then signs what was admitted.
+{{- end }}
 
 {{- if not .Values.networkPolicy.enabled }}
 

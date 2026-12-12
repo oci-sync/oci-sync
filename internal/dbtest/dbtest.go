@@ -56,7 +56,7 @@ func New(t *testing.T) (*db.Store, string) {
 		return fmt.Sprintf("host=%s port=%d user=%s dbname=%s pool_max_conns=8", cfg.Host, cfg.Port, user, name)
 	}
 	owner := strings.ReplaceAll(dsn(cfg.User), " pool_max_conns=8", "")
-	if err := db.Migrate(ctx, owner, appRole); err != nil {
+	if err := db.Migrate(ctx, owner, appRole, ""); err != nil {
 		t.Fatal(err)
 	}
 	store, err := db.Open(ctx, dsn(appRole))

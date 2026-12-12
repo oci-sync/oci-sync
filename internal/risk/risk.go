@@ -214,6 +214,18 @@ func (e Entry) Validate(by uuid.UUID, adjusted, needsSecond bool, today time.Tim
 	return Validated, nil
 }
 
+// ValidateAlone is Validate for the only account of an evaluation, with no
+// directory: it may decide on its own request, and one validation is enough.
+func (e Entry) ValidateAlone(today time.Time) (next string, err error) {
+	if e.Status(today) == Expired {
+		return "", ErrExpired
+	}
+	if e.State == Pending || e.State == PendingSecond {
+		return Validated, nil
+	}
+	return "", ErrDecided
+}
+
 // Reject decides whether an entry can be rejected. A validated one can: that
 // revokes it.
 func (e Entry) Reject(by uuid.UUID) error {

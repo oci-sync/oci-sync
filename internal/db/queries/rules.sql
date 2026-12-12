@@ -6,6 +6,9 @@ SELECT * FROM platform_settings FOR UPDATE;
 UPDATE platform_settings SET window_start = $1, window_end = $2;
 -- name: SetSignImages :exec
 UPDATE platform_settings SET sign_images = $1;
+-- name: SetBuilderSwitches :exec
+-- What the builder was started with.
+UPDATE platform_settings SET email_enabled = $1, webhooks_enabled = $2, builder_started_at = now();
 
 -- name: CreateRule :one
 INSERT INTO rules (project_id, registry_id, repository, repository_regex, filter, cron, enabled, next_run_at)

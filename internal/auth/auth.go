@@ -227,6 +227,7 @@ func (s *Service) principal(ctx context.Context, u gen.User, method string) (*au
 	if u.Source == "local" && method == "session" {
 		p.Method = "break-glass"
 	}
+	p.Evaluation = p.Local && s.Alone()
 	roles, err := s.store.PlatformRolesOf(ctx, u.ID)
 	if err != nil {
 		return nil, err
@@ -250,7 +251,23 @@ func (s *Service) principal(ctx context.Context, u gen.User, method string) (*au
 	for _, id := range managed {
 		p.RiskManager[id] = true
 	}
+	if p.Evaluation {
+		all, err := s.store.ListAllProjects(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, pr := range all {
+			p.RiskManager[pr.ID] = true
+		}
+	}
 	return p, nil
+}
+
+// Alone reports whether no directory is configured: the local account is then
+// the only one, and acts alone (US-C2). Four-eyes decisions return with LDAP.
+func (s *Service) Alone() bool {
+	_, none := s.dir.(noDirectory)
+	return none
 }
 
 // upsert is the local record of a directory user, groups included.
@@ -301,6 +318,8 @@ func (s *Service) FindAssignable(ctx context.Context, username string) (gen.User
 	username = normalize(username)
 	u, err := s.store.UserByUsername(ctx, username)
 	switch {
+	case err == nil && u.Source == "local" && s.Alone() && !u.Disabled:
+		return u, nil // the only account there is
 	case err == nil && u.Source == "local":
 		return u, ErrLocalAccount
 	case err == nil && u.Disabled:
@@ -354,8 +373,10 @@ func SetBreakGlass(ctx context.Context, store *db.Store, username, password stri
 	if err != nil {
 		return err
 	}
-	username = normalize(username)
-	ctx = audit.WithMeta(ctx, audit.Meta{Actor: "cli", AuthMethod: "cli"})
+	return setLocal(audit.WithMeta(ctx, audit.Meta{Actor: "cli", AuthMethod: "cli"}), store, normalize(username), hash)
+}
+
+func setLocal(ctx context.Context, store *db.Store, username, hash string) error {
 	return audit.Change(ctx, store, func(q *gen.Queries) (*audit.Entry, error) {
 		u, err := q.UpsertBreakGlass(ctx, gen.UpsertBreakGlassParams{Username: username, PasswordHash: &hash})
 		if db.IsNotFound(err) {
@@ -370,4 +391,57 @@ func SetBreakGlass(ctx context.Context, store *db.Store, username, password stri
 		}
 		return &audit.Entry{Action: "breakglass.password_set", Target: u.Username}, q.DeleteUserSessions(ctx, u.ID)
 	})
+}
+
+// EnsureAdmin gives a new installation its administrator, the local account,
+// when there is none yet (US-C2). Without a password, one is generated and
+// returned, once. With one, an existing local account of that name takes it
+// when it differs, which ends its sessions.
+func EnsureAdmin(ctx context.Context, store *db.Store, username, password string) (generated string, err error) {
+	username = normalize(username)
+	ctx = audit.WithMeta(ctx, audit.Meta{Actor: "configuration", AuthMethod: "configuration"})
+	u, err := store.LocalAccount(ctx)
+	switch {
+	case err == nil && password == "":
+		return "", nil
+	case err == nil && u.Username != username:
+		slog.WarnContext(ctx, "OCISYNC_ADMIN_PASSWORD is not applied: the local account has another name", "username", u.Username)
+		return "", nil
+	case err == nil:
+		if ok, err := verifyPassword(*u.PasswordHash, password); err != nil || ok {
+			return "", err
+		}
+		hash, err := HashPassword(password)
+		if err != nil {
+			return "", err
+		}
+		return "", setLocal(ctx, store, username, hash)
+	case !db.IsNotFound(err):
+		return "", err
+	}
+	if password == "" {
+		generated = newPassword()
+		password = generated
+	}
+	hash, err := HashPassword(password)
+	if err != nil {
+		return "", err
+	}
+	err = audit.Change(ctx, store, func(q *gen.Queries) (*audit.Entry, error) {
+		u, err := q.CreateLocalAdmin(ctx, gen.CreateLocalAdminParams{Username: username, PasswordHash: &hash})
+		if db.IsNotFound(err) {
+			generated = "" // another replica made it
+			return nil, nil
+		} else if err != nil {
+			return nil, err
+		}
+		if _, err := q.GrantPlatformRole(ctx, gen.GrantPlatformRoleParams{UserID: u.ID, Role: "platform_admin"}); err != nil {
+			return nil, err
+		}
+		return &audit.Entry{Action: "admin.created", Target: u.Username, After: audit.State{"username": u.Username, "source": "local", "passwordGenerated": generated != ""}}, nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return generated, nil
 }

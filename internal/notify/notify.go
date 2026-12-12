@@ -49,9 +49,11 @@ type Sender struct {
 	Secrets secrets.Decrypter
 	Egress  *egress.Factory
 	Options egress.Options // how to reach webhooks
-	// Mail is nil when no mail server is configured.
-	Mail *mail.Client
-	From string
+	// Mail is nil while email is switched off, and Webhooks false while
+	// webhooks are: nothing is sent there then, and nothing is contacted.
+	Mail     *mail.Client
+	From     string
+	Webhooks bool
 }
 
 // CheckWebhook validates a webhook URL before it is stored.
@@ -97,12 +99,12 @@ func (s *Sender) Send(ctx context.Context, n gen.Notification) error {
 		return err
 	}
 	var errs []error
-	if len(set.Emails) > 0 {
+	if len(set.Emails) > 0 && s.Mail != nil {
 		if err := s.email(ctx, set.Emails, b); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	if set.WebhookID != nil {
+	if set.WebhookID != nil && s.Webhooks {
 		if err := s.webhook(ctx, set, n, b); err != nil {
 			errs = append(errs, err)
 		}
@@ -111,9 +113,6 @@ func (s *Sender) Send(ctx context.Context, n gen.Notification) error {
 }
 
 func (s *Sender) email(ctx context.Context, to []string, b Body) error {
-	if s.Mail == nil {
-		return errors.New("email: no mail server is configured")
-	}
 	m := mail.NewMsg()
 	if err := m.From(s.From); err != nil {
 		return errors.New("email: the sender address is not valid")

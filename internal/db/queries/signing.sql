@@ -47,6 +47,39 @@ WHERE s.missing_at IS NULL AND NOT EXISTS (SELECT FROM signatures n JOIN signing
     WHERE n.destination = s.destination AND n.digest = s.digest AND n.missing_at IS NULL)
   AND (s.destination, s.digest) > (sqlc.arg(after_destination)::text, sqlc.arg(after_digest)::text)
 ORDER BY s.destination, s.digest LIMIT 200;
+-- name: UnsignedDigests :many
+-- What was pushed while signing was off and is still tagged: no key of ours
+-- signed it.
+SELECT DISTINCT ON (t.destination, t.digest) t.destination, t.digest, t.media_type, t.size FROM pushed_tags t
+WHERE t.missing_at IS NULL AND NOT EXISTS (SELECT FROM signatures s WHERE s.destination = t.destination AND s.digest = t.digest AND s.missing_at IS NULL)
+  AND (t.destination, t.digest) > (sqlc.arg(after_destination)::text, sqlc.arg(after_digest)::text)
+ORDER BY t.destination, t.digest LIMIT 200;
+-- name: BackfillTotal :one
+-- What a backfill has to do: images to sign, and attestations to sign again.
+SELECT (SELECT count(*) FROM (SELECT DISTINCT t.destination, t.digest FROM pushed_tags t WHERE t.missing_at IS NULL AND NOT EXISTS (
+        SELECT FROM signatures s WHERE s.destination = t.destination AND s.digest = t.digest AND s.missing_at IS NULL)) u)::integer AS images,
+    (SELECT count(*) FROM attestations a WHERE a.superseded_at IS NULL AND a.key_id IS NULL AND a.admitted AND EXISTS (
+        SELECT FROM pushed_tags t WHERE t.destination = a.destination AND t.digest = a.subject AND t.missing_at IS NULL))::integer AS attestations;
+-- name: CreateBackfill :one
+INSERT INTO signing_backfills (requested_by, key_id, total) VALUES ($1, $2, $3) RETURNING *;
+-- name: LatestBackfill :one
+SELECT * FROM signing_backfills ORDER BY created_at DESC, id LIMIT 1;
+-- name: BackfillByID :one
+SELECT * FROM signing_backfills WHERE id = $1;
+-- name: StartBackfill :one
+UPDATE signing_backfills SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING *;
+-- name: BackfillProgress :exec
+UPDATE signing_backfills SET signed = signed + sqlc.arg(signed)::integer, attested = attested + sqlc.arg(attested)::integer,
+    failed = failed + sqlc.arg(failed)::integer WHERE id = $1;
+-- name: FinishBackfill :one
+UPDATE signing_backfills SET status = $2, message = $3, finished_at = now() WHERE id = $1 AND status IN ('queued', 'running') RETURNING *;
+-- name: UnsignedPushes :many
+-- What an image was pushed as and is still tagged, that no key of ours signed:
+-- it was pushed while signing was off.
+SELECT DISTINCT t.destination, t.tag, t.digest FROM pushed_tags t
+WHERE t.project_id = $1 AND t.registry_id = $2 AND t.repository = $3 AND t.source = ANY(sqlc.arg(sources)::text[]) AND t.missing_at IS NULL
+  AND NOT EXISTS (SELECT FROM signatures s WHERE s.destination = t.destination AND s.digest = t.digest AND s.missing_at IS NULL)
+ORDER BY t.tag;
 -- name: LiveDigests :many
 SELECT DISTINCT s.destination, s.digest FROM signatures s
 WHERE s.missing_at IS NULL AND (s.destination, s.digest) > (sqlc.arg(after_destination)::text, sqlc.arg(after_digest)::text)

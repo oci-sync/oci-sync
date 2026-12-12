@@ -14,6 +14,7 @@ import { Alert, Badge, Card, CardHead, Empty, Mono, Table, Td, Th } from '@/comp
 import { api, call, type S } from '@/lib/api'
 import { bytes, count, utc } from '@/lib/format'
 import { word } from '@/lib/risk'
+import { useMe } from '@/lib/session'
 import { useSave } from '../project/settings'
 
 const useAll = () => useQuery({ queryKey: ['platform', 'projects'], queryFn: () => call(api.GET('/platform/projects')) })
@@ -24,11 +25,14 @@ export function Projects() {
   const toast = useToast()
   const [open, setOpen] = useState(false)
   const [own, setOwn] = useState<S['Project'] | null>(null)
-  const [f, set] = useState({ slug: '', displayName: '', description: '', owner: '' })
+  const me = useMe()
+  // Without a directory, the administrator is the only account there is.
+  const first = me.evaluation ? me.username : ''
+  const [f, set] = useState({ slug: '', displayName: '', description: '', owner: first })
   const s = useSave(['platform'])
   const done = () => { void qc.invalidateQueries({ queryKey: ['projects'] }); void qc.invalidateQueries({ queryKey: ['me'] }) }
   return (
-    <Page title="Projects" hint="Administrators create projects, appoint owners, and have an owner's rights in every project." action={<Button onClick={() => { set({ slug: '', displayName: '', description: '', owner: '' }); setOpen(true) }}><Plus aria-hidden />New project</Button>}>
+    <Page title="Projects" hint="Administrators create projects, appoint owners, and have an owner's rights in every project." action={<Button onClick={() => { set({ slug: '', displayName: '', description: '', owner: first }); setOpen(true) }}><Plus aria-hidden />New project</Button>}>
       <Card><Load q={q}>{(list) => !list.length ? <Empty title="No projects yet" /> : <Table label="Projects"><thead><tr><Th>Project</Th><Th>Destination</Th><Th>Created</Th><Th>State</Th><Th><span className="sr-only">Actions</span></Th></tr></thead><tbody>{list.map((p) => <tr key={p.id}><Td><Link className="font-medium text-primary underline" to={`/p/${p.id}`}>{p.displayName}</Link><span className="block text-xs text-muted">{p.description}</span></Td><Td><Mono className="break-all">{p.destination}</Mono></Td><Td><When at={p.createdAt} /></Td><Td>{p.archived ? <Badge>Archived</Badge> : <Badge tone="good">Active</Badge>}</Td>
         <Td className="text-right whitespace-nowrap"><span className="inline-flex gap-2">{!p.archived && <Button size="sm" variant="outline" aria-label={`Appoint an owner of ${p.displayName}`} onClick={() => setOwn(p)}>Appoint owner</Button>}
           <Confirm title={`${p.archived ? 'Restore' : 'Archive'} ${p.displayName}?`} text={<p>{p.archived ? 'Its rules run again on their schedules.' : 'Nothing runs or changes any more. Its history stays, and it can be restored.'}</p>} action={p.archived ? 'Restore' : 'Archive'} danger={!p.archived} trigger={(o) => <Button size="sm" variant="outline" onClick={o} aria-label={`${p.archived ? 'Restore' : 'Archive'} ${p.displayName}`}>{p.archived ? 'Restore' : 'Archive'}</Button>} run={async () => { await call(api.PUT('/platform/projects/{projectId}/archived', { params: { path: { projectId: p.id } }, body: { archived: !p.archived } })); toast(p.archived ? 'The project was restored.' : 'The project was archived.'); await qc.invalidateQueries({ queryKey: ['platform'] }); done() }} /></span></Td></tr>)}</tbody></Table>}</Load></Card>
@@ -36,7 +40,7 @@ export function Projects() {
         <Field label="Name" required>{(a) => <Input {...a} maxLength={100} value={f.displayName} onChange={(e) => set({ ...f, displayName: e.target.value })} />}</Field>
         <Field label="Path" required hint="Lower case. It becomes part of every image name and cannot be changed.">{(a) => <Input {...a} className="font-mono" minLength={2} maxLength={63} pattern="[a-z0-9]+([._\-][a-z0-9]+)*" autoCapitalize="none" value={f.slug} onChange={(e) => set({ ...f, slug: e.target.value })} />}</Field>
         <Field label="Description">{(a) => <Textarea {...a} maxLength={2000} value={f.description} onChange={(e) => set({ ...f, description: e.target.value })} />}</Field>
-        <Field label="First owner" required hint="Username in the company directory">{(a) => <Input {...a} maxLength={128} autoCapitalize="none" value={f.owner} onChange={(e) => set({ ...f, owner: e.target.value })} />}</Field>
+        <Field label="First owner" required hint={me.evaluation ? 'No directory is configured: you are the only account' : 'Username in the company directory'}>{(a) => <Input {...a} maxLength={128} autoCapitalize="none" value={f.owner} onChange={(e) => set({ ...f, owner: e.target.value })} />}</Field>
         <FormError error={s.error} /><Actions><Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button><Button type="submit" busy={s.busy}>Create</Button></Actions></form></Dialog>
       {own && <NameDialog title={`Appoint an owner of ${own.displayName}`} action="Appoint" close={() => setOwn(null)} run={(username) => call(api.PUT('/platform/projects/{projectId}/owners/{username}', { params: { path: { projectId: own.id, username } } }))} done="The owner was appointed." />}
     </Page>

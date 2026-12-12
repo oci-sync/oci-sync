@@ -326,6 +326,9 @@ type Attestation struct {
 	// Bundle, if set, is a cosign bundle of the statement, attached as cosign
 	// v3 attaches one.
 	Bundle []byte
+	// Unsigned attaches the referrer that holds the statement and nothing
+	// else: signing is off (US-C2). Neither Notation nor Bundle may be set.
+	Unsigned bool
 }
 
 // Attested is what Attest wrote: digests of the manifests.
@@ -339,13 +342,19 @@ func (r *Repo) Attest(ctx context.Context, subject ocispec.Descriptor, a Attesta
 		a.ArtifactType, a.PredicateType = attest.ArtifactType, attest.PredicateType
 	}
 	created := map[string]string{ocispec.AnnotationCreated: a.Issued.UTC().Format(time.RFC3339), attest.PredicateTypeAnnotation: a.PredicateType}
-	if a.Notation != nil {
+	if a.Unsigned != (a.Notation == nil && a.Bundle == nil) {
+		return out, errors.New("an attestation is signed in a format, or explicitly unsigned")
+	}
+	if a.Unsigned || a.Notation != nil {
 		config := ocispec.Descriptor{MediaType: ocispec.MediaTypeEmptyJSON, Digest: digest.FromBytes(empty), Size: int64(len(empty))}
 		d, err := r.attach(ctx, subject, a.ArtifactType, config, attest.PayloadType, a.Statement, created)
 		if err != nil {
 			return out, err
 		}
 		out.Statement = d.Digest.String()
+		if a.Unsigned {
+			return out, nil
+		}
 		if out.Signature, err = r.SignUntil(ctx, d, a.Notation, a.Chain, a.Expiry); err != nil {
 			return out, err
 		}

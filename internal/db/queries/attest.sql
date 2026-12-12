@@ -12,7 +12,16 @@ UPDATE attestations SET superseded_at = now(), superseded_reason = $2 WHERE id =
 -- The current attestation of every image still in the internal registry.
 SELECT a.id, a.destination, a.subject FROM attestations a
 WHERE a.superseded_at IS NULL AND (a.destination, a.subject) > (sqlc.arg(after_destination)::text, sqlc.arg(after_subject)::text)
-  AND EXISTS (SELECT FROM signatures s WHERE s.destination = a.destination AND s.digest = a.subject AND s.missing_at IS NULL)
+  AND (EXISTS (SELECT FROM signatures s WHERE s.destination = a.destination AND s.digest = a.subject AND s.missing_at IS NULL)
+    OR EXISTS (SELECT FROM pushed_tags t WHERE t.destination = a.destination AND t.digest = a.subject AND t.missing_at IS NULL))
+ORDER BY a.destination, a.subject LIMIT 200;
+-- name: UnsignedAttestations :many
+-- Admissions attested while signing was off, still current, of images still in
+-- the internal registry.
+SELECT a.id, a.destination, a.subject FROM attestations a
+WHERE a.superseded_at IS NULL AND a.key_id IS NULL AND a.admitted
+  AND (a.destination, a.subject) > (sqlc.arg(after_destination)::text, sqlc.arg(after_subject)::text)
+  AND EXISTS (SELECT FROM pushed_tags t WHERE t.destination = a.destination AND t.digest = a.subject AND t.missing_at IS NULL)
 ORDER BY a.destination, a.subject LIMIT 200;
 -- name: AcceptedRiskDetails :many
 -- What an attestation says about each accepted risk it relies on.
