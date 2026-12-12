@@ -138,3 +138,19 @@ tests:
       - eval_time: 2d
         alertname: OCISyncNoSigningKey
         exp_alerts: [{exp_labels: {severity: critical}, exp_annotations: {summary: No signing key is active, description: Nothing can be pushed until one is.}}]
+
+  - name: malware scanning
+    interval: 1m
+    input_series:
+      - {series: ocisync_malware_db_age_seconds, values: 86400x60 432000x3000}
+      - {series: ocisync_malware_db_max_age_seconds, values: 259200x3000}
+      - {series: ocisync_malware_engine_failing, values: 0x60 1x3000}
+    alert_rule_test:
+      - {eval_time: 30m, alertname: OCISyncMalwareDatabaseStale}
+      - {eval_time: 30m, alertname: OCISyncMalwareEngineFailing}
+      - eval_time: 2d
+        alertname: OCISyncMalwareDatabaseStale
+        exp_alerts: [{exp_labels: {severity: warning}, exp_annotations: {summary: The ClamAV database is 5d 0h 0m 0s old, description: 'New malware is not detected. Check that freshclam, or the private mirror it reads, is updating it.'}}]
+      - eval_time: 2d
+        alertname: OCISyncMalwareEngineFailing
+        exp_alerts: [{exp_labels: {severity: critical}, exp_annotations: {summary: clamd does not answer, description: 'Nothing is scanned for malware, so projects that fail closed push nothing.'}}]

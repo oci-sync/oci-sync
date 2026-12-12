@@ -84,8 +84,13 @@ var Operations = map[string]Need{
 	"renewRisk":         Contribute,
 	"withdrawRisk":      Contribute,
 	"decideRisk":        RiskDecide,
-	"listMyDecisions":   SignedIn, // lists only projects the caller manages risks of
-	"bulkValidate":      SignedIn, // checked for every entry
+
+	"listMalwareOverrides":    ProjectView,
+	"requestMalwareOverride":  Contribute,
+	"withdrawMalwareOverride": Contribute,
+	"decideMalwareOverride":   RiskDecide,
+	"listMyDecisions":         SignedIn, // lists only projects the caller manages risks of
+	"bulkValidate":            SignedIn, // checked for every entry
 
 	"getProjectPolicy":   SettingsRead,
 	"setProjectPolicy":   SettingsWrite,
@@ -136,6 +141,7 @@ var Operations = map[string]Need{
 	"getPlatformPolicy":       PlatformAdmin,
 	"setPlatformPolicy":       PlatformAdmin,
 	"listFeeds":               PlatformAdmin,
+	"getMalwareEngine":        PlatformAdmin,
 	"updateFeed":              PlatformAdmin,
 	"refreshFeeds":            PlatformAdmin,
 	"getCache":                PlatformAdmin,

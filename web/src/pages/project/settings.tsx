@@ -59,19 +59,22 @@ function GeneralForm({ d, edit }: { d: S['ProjectSettings']; edit: boolean }) {
   const [name, setName] = useState(d.displayName)
   const [text, setText] = useState(d.description)
   const [only, setOnly] = useState(d.ownersOnlyRules)
+  const [failOpen, setFailOpen] = useState(d.malwareFailOpen)
+  const status = useQuery({ queryKey: ['system', 'status'], queryFn: () => call(api.GET('/system/status')) })
   const [narrow, setNarrow] = useState(!!d.pullWindow)
   const [win, setWin] = useState(d.pullWindow ?? d.platformPullWindow)
   const s = useSave(['p', pid])
   return (
     <form className="space-y-4 p-5" onSubmit={async (e) => {
       e.preventDefault()
-      if (await s.save(() => call(api.PUT('/projects/{projectId}/settings', { params: { path: { projectId: pid } }, body: { displayName: name, description: text, ownersOnlyRules: only, ...(narrow ? { pullWindow: win } : {}) } })), 'The settings were saved.')) await qc.invalidateQueries({ queryKey: ['projects'] })
+      if (await s.save(() => call(api.PUT('/projects/{projectId}/settings', { params: { path: { projectId: pid } }, body: { displayName: name, description: text, ownersOnlyRules: only, malwareFailOpen: failOpen, ...(narrow ? { pullWindow: win } : {}) } })), 'The settings were saved.')) await qc.invalidateQueries({ queryKey: ['projects'] })
     }}>
       <fieldset disabled={!edit} className="space-y-4">
         <Field label="Name" required>{(a) => <Input {...a} maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
         <Field label="Description">{(a) => <Textarea {...a} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} />}</Field>
         <dl className="space-y-3 text-sm"><div><dt className="font-medium">Destination path</dt><dd><Mono className="break-all">{d.destination}</Mono> <span className="text-muted">(fixed)</span></dd></div><div><dt className="font-medium">Owners</dt><dd>{d.owners.join(', ')}</dd></div></dl>
         <Check label="Only owners may edit sync rules" checked={only} onChange={(e) => setOnly(e.target.checked)} />
+        {(status.data?.malwareScan || d.malwareFailOpen) && <Check label="Push what could not be scanned for malware completely" hint="Fail open: a file over a limit, or clamd failing, gives a warning instead of blocking. A detection blocks either way." checked={failOpen} onChange={(e) => setFailOpen(e.target.checked)} />}
         <Check label="Narrow the pull window" hint={`Proposed schedules fall inside it. The platform's is ${d.platformPullWindow.start} to ${d.platformPullWindow.end} UTC.`} checked={narrow} onChange={(e) => setNarrow(e.target.checked)} />
         {narrow && <div className="grid grid-cols-2 gap-4"><Field label="From (UTC)" required>{(a) => <Input {...a} type="time" value={win.start} onChange={(e) => setWin({ ...win, start: e.target.value })} />}</Field><Field label="To (UTC)" required>{(a) => <Input {...a} type="time" value={win.end} onChange={(e) => setWin({ ...win, end: e.target.value })} />}</Field></div>}
       </fieldset>

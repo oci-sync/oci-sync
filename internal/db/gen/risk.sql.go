@@ -53,15 +53,16 @@ func (q *Queries) AddAssessment(ctx context.Context, arg AddAssessmentParams) er
 }
 
 const addDecision = `-- name: AddDecision :exec
-INSERT INTO risk_decisions (entry_id, actor_id, actor, action, comment) VALUES ($1, $2, $3, $4, $5)
+INSERT INTO risk_decisions (entry_id, actor_id, actor, action, comment, evaluation) VALUES ($1, $2, $3, $4, $5, $6)
 `
 
 type AddDecisionParams struct {
-	EntryID uuid.UUID
-	ActorID uuid.UUID
-	Actor   string
-	Action  string
-	Comment string
+	EntryID    uuid.UUID
+	ActorID    uuid.UUID
+	Actor      string
+	Action     string
+	Comment    string
+	Evaluation bool
 }
 
 func (q *Queries) AddDecision(ctx context.Context, arg AddDecisionParams) error {
@@ -71,6 +72,7 @@ func (q *Queries) AddDecision(ctx context.Context, arg AddDecisionParams) error 
 		arg.Actor,
 		arg.Action,
 		arg.Comment,
+		arg.Evaluation,
 	)
 	return err
 }
@@ -317,7 +319,7 @@ func (q *Queries) CreateRiskEntry(ctx context.Context, arg CreateRiskEntryParams
 }
 
 const decisions = `-- name: Decisions :many
-SELECT id, entry_id, actor_id, actor, action, comment, created_at FROM risk_decisions WHERE entry_id = $1 ORDER BY id
+SELECT id, entry_id, actor_id, actor, action, comment, created_at, evaluation FROM risk_decisions WHERE entry_id = $1 ORDER BY id
 `
 
 func (q *Queries) Decisions(ctx context.Context, entryID uuid.UUID) ([]RiskDecision, error) {
@@ -337,6 +339,7 @@ func (q *Queries) Decisions(ctx context.Context, entryID uuid.UUID) ([]RiskDecis
 			&i.Action,
 			&i.Comment,
 			&i.CreatedAt,
+			&i.Evaluation,
 		); err != nil {
 			return nil, err
 		}

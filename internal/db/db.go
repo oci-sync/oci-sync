@@ -101,6 +101,9 @@ func Migrate(ctx context.Context, url, appRole, appPassword string) error {
 		"REVOKE DELETE, TRUNCATE ON risk_entries FROM " + role,
 		"REVOKE UPDATE, DELETE, TRUNCATE ON push_history FROM " + role,
 		"REVOKE DELETE, TRUNCATE ON attestations FROM " + role,
+		"REVOKE UPDATE, DELETE, TRUNCATE ON malware_override_decisions FROM " + role,
+		"REVOKE DELETE, TRUNCATE ON malware_overrides FROM " + role,
+		"REVOKE INSERT, DELETE, TRUNCATE ON malware_engine FROM " + role,
 		"REVOKE INSERT, UPDATE, DELETE ON goose_db_version, river_migration FROM " + role,
 	} {
 		if _, err := conn.ExecContext(ctx, stmt); err != nil {

@@ -170,6 +170,36 @@ notifications:
   webhook:
     enabled: false
 
+# Malware scanning with ClamAV: every layer of every platform, and every chart,
+# file by file, streamed to clamd. Off: nothing is scanned, and clamd is never
+# contacted. On: clamav.deploy runs clamd and freshclam here, or clamav.address
+# names a clamd of yours. "Malware scanning" in the README explains it.
+malwareScan:
+  enabled: false
+  maxFileMB: 100 # larger files are skipped, never taken as clean; at most clamd's StreamMaxLength
+  maxLayerGB: 10 # unpacked; the rest of a larger layer is skipped
+  layerTimeout: 15m
+  concurrency: 4 # files scanned at once, across every run
+  rescanAfter: 24h # a result made with an older database stays current this long; 0s: never
+  dbMaxAge: 72h # older, the database raises a warning and a metric
+  clamav:
+    address: "" # host:port of your clamd, such as clamav.security:3310
+    deploy: false
+    image: clamav/clamav:1.5.5@sha256:cc5dfc094ba3afcec914ce00a860e9263d24ac6625131fc69c943cdd2bae5f56
+    # Air-gapped: the URL of a private mirror made with cvdupdate. Otherwise
+    # freshclam goes through proxy.url to database.clamav.net.
+    privateMirror: ""
+    checksPerDay: 24
+    streamMaxLengthMB: 100 # at least maxFileMB
+    threads: 4
+    persistence: {size: 4Gi, storageClass: ""}
+    # The signatures take 1 to 2 GB of memory, twice that while a new database loads.
+    resources:
+      requests: {cpu: 500m, memory: 2Gi}
+      limits: {memory: 4Gi}
+    nodeSelector: {}
+    tolerations: []
+
 # Export to Dependency-Track: on the roadmap, not available yet.
 dependencyTrack:
   enabled: false
@@ -198,6 +228,10 @@ networkPolicy:
   ldap: {to: [], ports: [636]}
   vault: {to: [], ports: [8200]}
   smtp: {to: [], ports: [587]}
+  # Your clamd, with malwareScan.clamav.address. One that the chart deploys is opened by itself.
+  clamd: {to: [], ports: [3310]}
+  # Where the deployed freshclam downloads from, with privateMirror. Through the proxy, it is proxy.
+  clamavMirror: {to: [], ports: [443]}
   # Lets the builder reach public addresses on 443 itself. Leave it off with a proxy.
   builderInternet: false
 

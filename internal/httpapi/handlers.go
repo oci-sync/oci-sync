@@ -192,7 +192,7 @@ func (s *server) settings(ctx context.Context, p gen.Project) (oas.ProjectSettin
 	}
 	out := oas.ProjectSettings{DisplayName: p.DisplayName, Description: p.Description,
 		Destination: s.RegistryHost + "/" + p.Slug, Owners: []string{},
-		OwnersOnlyRules: p.OwnersOnlyRules, PlatformPullWindow: toWindow(platformWindow(platform))}
+		OwnersOnlyRules: p.OwnersOnlyRules, PlatformPullWindow: toWindow(platformWindow(platform)), MalwareFailOpen: p.MalwareFailOpen}
 	if w := projectWindow(p); w != nil {
 		v := toWindow(*w)
 		out.PullWindow = &v
@@ -220,6 +220,9 @@ func auditSettings(p gen.Project) audit.State {
 	if p.OwnersOnlyRules {
 		st["ownersOnlyRules"] = true
 	}
+	if p.MalwareFailOpen {
+		st["malwareFailOpen"] = true
+	}
 	if w := projectWindow(p); w != nil {
 		st["pullWindow"] = toWindow(*w)
 	}
@@ -234,7 +237,10 @@ func (s *server) UpdateProjectSettings(ctx context.Context, r oas.UpdateProjectS
 			return nil, err
 		}
 		p := gen.UpdateProjectParams{ID: r.ProjectId, DisplayName: r.Body.DisplayName, Description: r.Body.Description,
-			OwnersOnlyRules: r.Body.OwnersOnlyRules}
+			OwnersOnlyRules: r.Body.OwnersOnlyRules, MalwareFailOpen: before.MalwareFailOpen}
+		if r.Body.MalwareFailOpen != nil {
+			p.MalwareFailOpen = *r.Body.MalwareFailOpen
+		}
 		if b := r.Body.PullWindow; b != nil {
 			w, err := schedule.ParseWindow(b.Start, b.End)
 			if err != nil {

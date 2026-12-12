@@ -5,6 +5,7 @@ package deploy
 
 import (
 	"bytes"
+	"fmt"
 	"net/netip"
 	"os"
 	"regexp"
@@ -20,6 +21,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	policyv1 "k8s.io/api/policy/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"sigs.k8s.io/yaml"
 )
 
@@ -75,6 +77,7 @@ notifications:
 podMonitor: {enabled: true, labels: {release: prometheus}}
 prometheusRule: {enabled: true, labels: {release: prometheus}}
 priorityClassName: high
+malwareScan: {enabled: true, clamav: {address: "clamav.security:3310"}}
 `
 
 type release struct {
@@ -82,6 +85,7 @@ type release struct {
 	raw   string
 	api   appsv1.Deployment
 	bld   appsv1.StatefulSet
+	clam  appsv1.StatefulSet // with malwareScan.clamav.deploy
 	mig   batchv1.Job
 	np    map[string]netv1.NetworkPolicy
 	kinds map[string]int
@@ -125,7 +129,10 @@ func load(t *testing.T, values string) *release {
 		if !apiVersion.MatchString(doc) {
 			continue
 		}
-		var m struct{ Kind string }
+		var m struct {
+			Kind     string
+			Metadata struct{ Name string }
+		}
 		if err := yaml.Unmarshal([]byte(doc), &m); err != nil {
 			t.Fatalf("%v\n%s", err, doc)
 		}
@@ -137,6 +144,9 @@ func load(t *testing.T, values string) *release {
 			into = &r.api
 		case "StatefulSet":
 			into = &r.bld
+			if strings.HasSuffix(m.Metadata.Name, "-clamav") {
+				into = &r.clam
+			}
 		case "Job":
 			into = &r.mig
 		case "NetworkPolicy":
@@ -459,47 +469,55 @@ func TestNetworkPolicies(t *testing.T) {
 // What cannot work must fail before it is installed.
 func TestRefusedValues(t *testing.T) {
 	for name, v := range map[string]string{
-		"nothing":               "",
-		"a typo":                base + "apii: {replicas: 2}",
-		"a nested typo":         base + "api: {replica: 2}",
-		"a password as a value": base + "auth: {ldap: {bindPassword: x}}",
-		"proxy with a password": base + `proxy: {url: "http://u:p@proxy:3128"}`,
-		"plain http vault":      base + "signing: {enabled: true, vault: {addr: 'http://vault', tokenPath: /t}}",
-		"vault without token":   base + "signing: {enabled: true, vault: {addr: 'https://vault'}}",
-		"signing without keys":  base + "signing: {enabled: true}",
-		"keys without signing":  base + "signing: {vault: {addr: 'https://vault', tokenPath: /t}}",
-		"key file without it":   base + "signing: {keyFile: {secret: k}}",
-		"ldap without switch":   base + "auth: {ldap: {url: 'ldaps://l', bindDN: x, baseDN: x}}",
-		"ldap without url":      base + "auth: {ldap: {enabled: true}}",
-		"ldap without password": base + "auth: {ldap: {enabled: true, url: 'ldaps://l', bindDN: x, baseDN: x}}",
-		"password without ldap": base + "api: {secretKeys: [DATABASE_URL, HPKE_PUBLIC_KEY, LDAP_BIND_PASSWORD]}",
-		"smtp without switch":   base + "notifications: {email: {host: s, from: f}}",
-		"smtp password":         base + "builder: {secretKeys: [DATABASE_URL, SMTP_PASSWORD]}",
-		"oidc":                  base + "auth: {oidc: {enabled: true}}",
-		"dependency-track":      base + "dependencyTrack: {enabled: true}",
-		"the old ldap":          base + "ldap: {url: 'ldaps://l'}",
-		"the old smtp":          base + "smtp: {host: s}",
-		"provider":              base + "secretsProvider: plain",
-		"vault provider":        base + "secretsProvider: vault",
-		"kms provider":          base + "secretsProvider: awskms",
-		"digest":                base + "image: {digest: 'sha256:abc'}",
-		"ldap without bind":     base + "auth: {ldap: {enabled: true, url: 'ldaps://l', baseDN: x}}\napi: {secretKeys: [DATABASE_URL, LDAP_BIND_PASSWORD]}",
-		"ldap filter":           base + "auth: {ldap: {userFilter: '(uid=x)'}}",
-		"no replicas":           base + "api: {replicas: 0}",
-		"ingress without tls":   base + "api: {ingress: {enabled: true}}",
-		"pkcs11 without image":  base + "signing: {pkcs11: {enabled: true, module: /m, pinSecret: p}}",
-		"pkcs11 without pin":    base + "signing: {pkcs11: {enabled: true, module: /m, image: i}}",
-		"no attestation format": base + "signing: {attestations: {formats: []}}",
-		"attestation format":    base + "signing: {attestations: {formats: [sigstore]}}",
-		"attestation days":      base + "signing: {attestations: {days: 365}}",
-		"spdx only":             base + "builder: {sbomFormats: [spdx]}",
-		"sbom format":           base + "builder: {sbomFormats: [cyclonedx, swid]}",
-		"smtp without sender":   base + "notifications: {email: {enabled: true, host: s}}",
-		"role":                  base + "migrate: {appRole: 'x; DROP'}",
-		"empty peer":            strings.Replace(base, "{ipBlock: {cidr: 10.0.1.5/32}}", "{}", 1),
-		"no registry":           strings.Replace(base, "[{ipBlock: {cidr: 10.0.1.5/32}}]", "[]", 1),
-		"secret key name":       base + "api: {secretKeys: ['a b']}",
-		"trusted proxy":         base + "api: {trustedProxies: [10.0.0.1]}",
+		"nothing":                "",
+		"a typo":                 base + "apii: {replicas: 2}",
+		"a nested typo":          base + "api: {replica: 2}",
+		"a password as a value":  base + "auth: {ldap: {bindPassword: x}}",
+		"proxy with a password":  base + `proxy: {url: "http://u:p@proxy:3128"}`,
+		"plain http vault":       base + "signing: {enabled: true, vault: {addr: 'http://vault', tokenPath: /t}}",
+		"vault without token":    base + "signing: {enabled: true, vault: {addr: 'https://vault'}}",
+		"signing without keys":   base + "signing: {enabled: true}",
+		"keys without signing":   base + "signing: {vault: {addr: 'https://vault', tokenPath: /t}}",
+		"key file without it":    base + "signing: {keyFile: {secret: k}}",
+		"ldap without switch":    base + "auth: {ldap: {url: 'ldaps://l', bindDN: x, baseDN: x}}",
+		"ldap without url":       base + "auth: {ldap: {enabled: true}}",
+		"ldap without password":  base + "auth: {ldap: {enabled: true, url: 'ldaps://l', bindDN: x, baseDN: x}}",
+		"password without ldap":  base + "api: {secretKeys: [DATABASE_URL, HPKE_PUBLIC_KEY, LDAP_BIND_PASSWORD]}",
+		"smtp without switch":    base + "notifications: {email: {host: s, from: f}}",
+		"smtp password":          base + "builder: {secretKeys: [DATABASE_URL, SMTP_PASSWORD]}",
+		"oidc":                   base + "auth: {oidc: {enabled: true}}",
+		"dependency-track":       base + "dependencyTrack: {enabled: true}",
+		"the old ldap":           base + "ldap: {url: 'ldaps://l'}",
+		"the old smtp":           base + "smtp: {host: s}",
+		"provider":               base + "secretsProvider: plain",
+		"vault provider":         base + "secretsProvider: vault",
+		"kms provider":           base + "secretsProvider: awskms",
+		"digest":                 base + "image: {digest: 'sha256:abc'}",
+		"ldap without bind":      base + "auth: {ldap: {enabled: true, url: 'ldaps://l', baseDN: x}}\napi: {secretKeys: [DATABASE_URL, LDAP_BIND_PASSWORD]}",
+		"ldap filter":            base + "auth: {ldap: {userFilter: '(uid=x)'}}",
+		"no replicas":            base + "api: {replicas: 0}",
+		"ingress without tls":    base + "api: {ingress: {enabled: true}}",
+		"pkcs11 without image":   base + "signing: {pkcs11: {enabled: true, module: /m, pinSecret: p}}",
+		"pkcs11 without pin":     base + "signing: {pkcs11: {enabled: true, module: /m, image: i}}",
+		"no attestation format":  base + "signing: {attestations: {formats: []}}",
+		"attestation format":     base + "signing: {attestations: {formats: [sigstore]}}",
+		"attestation days":       base + "signing: {attestations: {days: 365}}",
+		"spdx only":              base + "builder: {sbomFormats: [spdx]}",
+		"sbom format":            base + "builder: {sbomFormats: [cyclonedx, swid]}",
+		"smtp without sender":    base + "notifications: {email: {enabled: true, host: s}}",
+		"role":                   base + "migrate: {appRole: 'x; DROP'}",
+		"empty peer":             strings.Replace(base, "{ipBlock: {cidr: 10.0.1.5/32}}", "{}", 1),
+		"no registry":            strings.Replace(base, "[{ipBlock: {cidr: 10.0.1.5/32}}]", "[]", 1),
+		"secret key name":        base + "api: {secretKeys: ['a b']}",
+		"trusted proxy":          base + "api: {trustedProxies: [10.0.0.1]}",
+		"malware without clamd":  base + "malwareScan: {enabled: true}",
+		"clamd without malware":  base + "malwareScan: {clamav: {address: 'clamav:3310'}}",
+		"deploy without malware": base + "malwareScan: {clamav: {deploy: true}}",
+		"two clamds":             base + "malwareScan: {enabled: true, clamav: {deploy: true, address: 'clamav:3310'}}",
+		"clamd without port":     base + "malwareScan: {enabled: true, clamav: {address: clamav}}",
+		"stream below file":      base + "malwareScan: {enabled: true, maxFileMB: 200, clamav: {deploy: true}}",
+		"malware timeout":        base + "malwareScan: {layerTimeout: 15 minutes}",
+		"mirror without scheme":  base + "malwareScan: {enabled: true, clamav: {deploy: true, privateMirror: mirror.internal}}",
 	} {
 		if _, err := render(t, v); err == nil {
 			t.Errorf("%s was accepted", name)
@@ -659,6 +677,71 @@ func TestLinks(t *testing.T) {
 			if anchor != "" && (!strings.HasSuffix(target, ".md") || !anchors(target)["#"+anchor]) {
 				t.Errorf("%s: %s", p, l)
 			}
+		}
+	}
+}
+
+// Malware scanning: off by default, with nothing that would reach a clamd; on,
+// with a clamd of one's own or one that the chart runs, which only the builder
+// may reach.
+func TestMalwareScan(t *testing.T) {
+	env := func(r *release) map[string]string {
+		out := map[string]string{}
+		for _, e := range r.bld.Spec.Template.Spec.Containers[0].Env {
+			out[e.Name] = e.Value
+		}
+		return out
+	}
+	off := load(t, base)
+	if e := env(off); e["OCISYNC_MALWARE_ENABLED"] != "false" || e["OCISYNC_CLAMD_ADDRESS"] != "" || off.kinds["StatefulSet"] != 1 {
+		t.Errorf("off: %v", e)
+	}
+	own := load(t, base+`  clamd: {to: [{ipBlock: {cidr: 10.0.6.5/32}}], ports: [3310]}
+malwareScan: {enabled: true, clamav: {address: "clamav.security:3310"}}`)
+	if e := env(own); e["OCISYNC_MALWARE_ENABLED"] != "true" || e["OCISYNC_CLAMD_ADDRESS"] != "clamav.security:3310" || e["OCISYNC_MALWARE_MAX_FILE_MB"] != "100" || e["OCISYNC_MALWARE_RESCAN_AFTER"] != "24h" {
+		t.Errorf("own: %v", e)
+	}
+	if !strings.Contains(fmt.Sprint(own.np["t-builder"].Spec.Egress), "10.0.6.5/32") || own.kinds["StatefulSet"] != 1 {
+		t.Errorf("own: %+v", own.np)
+	}
+
+	r := load(t, base+`proxy: {url: "http://proxy.corp.example:3128"}
+malwareScan: {enabled: true, maxFileMB: 50, clamav: {deploy: true, persistence: {storageClass: fast}}}`)
+	if r.kinds["StatefulSet"] != 2 || r.clam.Name == "" {
+		t.Fatalf("%v", r.kinds)
+	}
+	if e := env(r); !strings.HasSuffix(e["OCISYNC_CLAMD_ADDRESS"], "-clamav:3310") || e["OCISYNC_MALWARE_MAX_FILE_MB"] != "50" {
+		t.Errorf("deployed: %v", e)
+	}
+	c := r.clam.Spec.Template.Spec.Containers[0]
+	cenv := map[string]string{}
+	for _, e := range c.Env {
+		cenv[e.Name] = e.Value
+	}
+	if cenv["CLAMD_CONF_StreamMaxLength"] != "100M" || cenv["FRESHCLAM_CONF_HTTPProxyServer"] != "proxy.corp.example" || cenv["FRESHCLAM_CONF_HTTPProxyPort"] != "3128" {
+		t.Errorf("%v", cenv)
+	}
+	if c.Resources.Limits.Memory().Cmp(resource.MustParse("2Gi")) < 0 || c.StartupProbe == nil || *c.SecurityContext.AllowPrivilegeEscalation ||
+		!slices.Equal(c.SecurityContext.Capabilities.Drop, []corev1.Capability{"ALL"}) || r.clam.Spec.Template.Spec.AutomountServiceAccountToken == nil {
+		t.Errorf("%+v %+v", c.Resources, c.SecurityContext)
+	}
+	if v := r.clam.Spec.VolumeClaimTemplates; len(v) != 1 || v[0].Spec.StorageClassName == nil || *v[0].Spec.StorageClassName != "fast" || c.VolumeMounts[0].MountPath != "/var/lib/clamav" {
+		t.Errorf("%+v", v)
+	}
+	np, ok := r.np["t-clamav"]
+	if !ok || len(np.Spec.Ingress) != 1 || np.Spec.Ingress[0].From[0].PodSelector.MatchLabels["app.kubernetes.io/component"] != "builder" {
+		t.Errorf("%+v", np.Spec.Ingress)
+	}
+	if !strings.Contains(fmt.Sprint(np.Spec.Egress), "10.0.2.5/32") {
+		t.Errorf("freshclam cannot reach the proxy: %+v", np.Spec.Egress)
+	}
+	if !strings.Contains(fmt.Sprint(r.np["t-builder"].Spec.Egress), "clamav") {
+		t.Errorf("the builder cannot reach clamd: %+v", r.np["t-builder"].Spec.Egress)
+	}
+	mirror := load(t, base+`malwareScan: {enabled: true, clamav: {deploy: true, privateMirror: "https://clamav-mirror.internal"}}`)
+	for _, e := range mirror.clam.Spec.Template.Spec.Containers[0].Env {
+		if e.Name == "FRESHCLAM_CONF_HTTPProxyServer" || e.Name == "FRESHCLAM_CONF_PrivateMirror" && e.Value != "https://clamav-mirror.internal" {
+			t.Errorf("%+v", e)
 		}
 	}
 }

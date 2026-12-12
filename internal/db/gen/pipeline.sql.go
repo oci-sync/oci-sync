@@ -548,7 +548,7 @@ func (q *Queries) IdleCacheImages(ctx context.Context) ([]uuid.UUID, error) {
 }
 
 const imageByID = `-- name: ImageByID :one
-SELECT id, registry_id, repository, digest, platform, size, inventory, unscannable, analyzed_at, scan_id, used_at FROM images WHERE id = $1
+SELECT id, registry_id, repository, digest, platform, size, inventory, unscannable, analyzed_at, scan_id, used_at, layers FROM images WHERE id = $1
 `
 
 func (q *Queries) ImageByID(ctx context.Context, id uuid.UUID) (Image, error) {
@@ -566,6 +566,7 @@ func (q *Queries) ImageByID(ctx context.Context, id uuid.UUID) (Image, error) {
 		&i.AnalyzedAt,
 		&i.ScanID,
 		&i.UsedAt,
+		&i.Layers,
 	)
 	return i, err
 }
@@ -823,7 +824,7 @@ func (q *Queries) OldestCacheImage(ctx context.Context, id uuid.UUID) (CacheImag
 }
 
 const projectImage = `-- name: ProjectImage :one
-SELECT m.id, m.registry_id, m.repository, m.digest, m.platform, m.size, m.inventory, m.unscannable, m.analyzed_at, m.scan_id, m.used_at FROM images m WHERE m.id = $1 AND EXISTS (
+SELECT m.id, m.registry_id, m.repository, m.digest, m.platform, m.size, m.inventory, m.unscannable, m.analyzed_at, m.scan_id, m.used_at, m.layers FROM images m WHERE m.id = $1 AND EXISTS (
     SELECT FROM sync_item_images l JOIN sync_runs sr ON sr.id = l.run_id JOIN rules r ON r.id = sr.rule_id
     WHERE l.image_id = m.id AND r.project_id = $2)
 `
@@ -848,6 +849,7 @@ func (q *Queries) ProjectImage(ctx context.Context, arg ProjectImageParams) (Ima
 		&i.AnalyzedAt,
 		&i.ScanID,
 		&i.UsedAt,
+		&i.Layers,
 	)
 	return i, err
 }
@@ -1255,7 +1257,7 @@ func (q *Queries) StartProcessing(ctx context.Context, arg StartProcessingParams
 
 const upsertImage = `-- name: UpsertImage :one
 INSERT INTO images (registry_id, repository, digest, platform, size) VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT (registry_id, repository, digest) DO UPDATE SET used_at = now() RETURNING id, registry_id, repository, digest, platform, size, inventory, unscannable, analyzed_at, scan_id, used_at
+ON CONFLICT (registry_id, repository, digest) DO UPDATE SET used_at = now() RETURNING id, registry_id, repository, digest, platform, size, inventory, unscannable, analyzed_at, scan_id, used_at, layers
 `
 
 type UpsertImageParams struct {
@@ -1287,6 +1289,7 @@ func (q *Queries) UpsertImage(ctx context.Context, arg UpsertImageParams) (Image
 		&i.AnalyzedAt,
 		&i.ScanID,
 		&i.UsedAt,
+		&i.Layers,
 	)
 	return i, err
 }

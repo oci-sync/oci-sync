@@ -59,6 +59,9 @@ func (s *server) GetImage(ctx context.Context, r oas.GetImageRequestObject) (oas
 	for _, f := range formats {
 		out.Sboms = append(out.Sboms, oas.ImageDetailSboms(f))
 	}
+	if out.Malware, err = s.imageMalware(ctx, r.ProjectId, i); err != nil {
+		return nil, err
+	}
 	if i.ScanID == nil {
 		return out, nil
 	}

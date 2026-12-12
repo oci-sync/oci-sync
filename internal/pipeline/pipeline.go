@@ -27,6 +27,7 @@ import (
 	"ocisync/internal/db"
 	"ocisync/internal/db/gen"
 	"ocisync/internal/gate"
+	"ocisync/internal/malware"
 	"ocisync/internal/maven"
 	"ocisync/internal/policy"
 	"ocisync/internal/registry"
@@ -54,6 +55,8 @@ type Pipeline struct {
 	Attest Attestations
 	// SPDX makes and attaches an SPDX SBOM as well as the CycloneDX one.
 	SPDX bool
+	// Malware is the malware gate; its zero value is off.
+	Malware Malware
 }
 
 // Wait asks to try again later: a limit is reached.
@@ -207,6 +210,56 @@ func (p *Pipeline) process(ctx context.Context, run uuid.UUID, repository, tag s
 			return Outcome{Status: r.status, Message: r.message, Blocking: int32(len(d.Blocking))}, nil
 		}
 		return Outcome{}, err
+	}
+	// Malware, once the vulnerabilities pass: every layer of every platform.
+	// What was not pulled for them is pulled now, unless its result is current.
+	if p.malwareOn() {
+		ids := make([]uuid.UUID, 0, len(children))
+		for _, c := range children {
+			layers, err := layersOf(raws[c.digest])
+			if err != nil {
+				return Outcome{}, err
+			}
+			var h *held
+			if i := slices.IndexFunc(kept, func(h *held) bool { return h.dig == c.digest }); i >= 0 {
+				h = kept[i]
+			}
+			open := func(ctx context.Context, d string) (io.ReadCloser, error) {
+				if h == nil {
+					got, err := src.pull(ctx, c)
+					if got != nil {
+						kept = append(kept, got)
+					}
+					if err != nil {
+						return nil, err
+					}
+					h = got
+				}
+				return h.img.Open(d)
+			}
+			if err := p.scanImage(ctx, rows[c.digest], layers, open); err != nil {
+				return Outcome{}, err
+			}
+			ids = append(ids, rows[c.digest].ID)
+		}
+		sums, err := malwareOf(ctx, p.Store.Queries, ids)
+		if err != nil {
+			return Outcome{}, err
+		}
+		ov, err := p.overridesOf(ctx, p.Store.Queries, r.ProjectID)
+		if err != nil {
+			return Outcome{}, err
+		}
+		list := make([]malware.Summary, 0, len(ids))
+		for _, id := range ids {
+			list = append(list, sums[id])
+		}
+		o := ov.decide(list)
+		if err := malwareVerdict(o); err != nil {
+			var r refused
+			errors.As(err, &r)
+			return Outcome{Status: r.status, Message: r.message, Blocking: int32(len(o.Blocking))}, nil
+		}
 	}
 
 	plan, err := p.plan(ctx, r, reg, item, snap.Reasons)
@@ -501,6 +554,19 @@ func (s source) blobs(ctx context.Context, c child) (raw []byte, kind string, li
 		err = refused{"failed", "the image is larger than allowed"}
 	}
 	return
+}
+
+// layersOf lists a platform manifest's layers, in order.
+func layersOf(raw []byte) ([]string, error) {
+	var m manifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, refused{"failed", "a platform of the image is not readable"}
+	}
+	out := make([]string, 0, len(m.Layers))
+	for _, l := range m.Layers {
+		out = append(out, l.Digest)
+	}
+	return out, nil
 }
 
 // pull brings a platform image into the cache, within the registry's limits.

@@ -47,6 +47,14 @@ spec:
   egress:
     {{- include "oci-sync.dns" . | nindent 4 }}
     {{- include "oci-sync.egress" (list $n.postgres $n.registry $n.proxy $n.vault $n.smtp) | nindent 4 }}
+    {{- if .Values.malwareScan.clamav.deploy }}
+    - to:
+        - podSelector:
+            matchLabels: {{- include "oci-sync.selector" (dict "root" . "component" "clamav") | nindent 14 }}
+      ports: [{protocol: TCP, port: 3310}]
+    {{- else if .Values.malwareScan.enabled }}
+    {{- include "oci-sync.egress" (list $n.clamd) | nindent 4 }}
+    {{- end }}
     {{- if $n.builderInternet }}
     # Public addresses only. Instance metadata and private networks stay closed.
     - to:
@@ -56,6 +64,27 @@ spec:
         - ipBlock: {cidr: "2000::/3"}
       ports: [{protocol: TCP, port: 443}]
     {{- end }}
+{{- if .Values.malwareScan.clamav.deploy }}
+---
+# clamd answers the builder only; freshclam reaches its mirror or the proxy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-clamav
+  labels: {{- include "oci-sync.labels" (dict "root" . "component" "clamav") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "oci-sync.selector" (dict "root" . "component" "clamav") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{- include "oci-sync.selector" (dict "root" . "component" "builder") | nindent 14 }}
+      ports: [{protocol: TCP, port: 3310}]
+  egress:
+    {{- include "oci-sync.dns" . | nindent 4 }}
+    {{- include "oci-sync.egress" (list $n.proxy $n.clamavMirror) | nindent 4 }}
+{{- end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

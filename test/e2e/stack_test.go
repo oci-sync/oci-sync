@@ -42,6 +42,9 @@ type stack interface {
 	openbao() place
 	// feeds is what the platform calls this test's web server.
 	feeds() string
+	// clamd starts a clamd with the signatures in the shared directory's clamav/,
+	// and returns its address as the platform sees it.
+	clamd() string
 	// run runs a one-off command of the platform.
 	run(env map[string]string, args ...string) string
 	// breakglass sets the break-glass password.

@@ -266,6 +266,7 @@ is switched off is never contacted.
 | `auth.ldap.enabled` | `OCISYNC_LDAP_ENABLED` (API) | the local administrator is the only account; it may own projects and decide its own risk requests, and the audit log marks each such decision `evaluationMode`. Two risk managers return with the directory | `OCISYNC_LDAP_URL`, the bind DN and password, the base DN |
 | `notifications.email.enabled` | `OCISYNC_EMAIL_ENABLED` (builder) | no mail | `OCISYNC_SMTP_HOST`, `OCISYNC_SMTP_FROM` |
 | `notifications.webhook.enabled` | `OCISYNC_WEBHOOKS_ENABLED` (builder) | project webhooks are not called | nothing |
+| `malwareScan.enabled` | `OCISYNC_MALWARE_ENABLED` (builder) | nothing is [scanned for malware](#malware-scanning), clamd is never contacted, and attestations have no `malware` gate | `OCISYNC_CLAMD_ADDRESS`: a clamd that answers at startup |
 | `auth.oidc.enabled` | `OCISYNC_OIDC_ENABLED` | | on the roadmap: `true` is refused |
 | `dependencyTrack.enabled` | `OCISYNC_DEPENDENCY_TRACK_ENABLED` | | on the roadmap: `true` is refused |
 
@@ -346,6 +347,11 @@ switch, which then decides.
 | `OCISYNC_SMTP_USER`, `OCISYNC_SMTP_PASSWORD`, `OCISYNC_SMTP_CA_FILE` | | |
 | `OCISYNC_WEBHOOKS_ENABLED` | `false` | [Switch](#switches) of project webhooks |
 | `OCISYNC_WEBHOOKS_DIRECT`, `OCISYNC_WEBHOOKS_PRIVATE` | | `true` skips the proxy, and then allows private addresses |
+| `OCISYNC_MALWARE_ENABLED` | `false` | [Switch](#switches) of [malware scanning](#malware-scanning), and of every setting below |
+| `OCISYNC_CLAMD_ADDRESS` | | `host:port` of clamd, such as `clamav:3310` |
+| `OCISYNC_MALWARE_MAX_FILE_MB`, `OCISYNC_MALWARE_MAX_LAYER_GB`, `OCISYNC_MALWARE_LAYER_TIMEOUT`, `OCISYNC_MALWARE_CONCURRENCY` | `100`, `10`, `15m`, `4` | [Limits](#limits) |
+| `OCISYNC_MALWARE_RESCAN_AFTER` | `24h` | How long a layer's result made with an older database stays current, up to `720h`. `0s`: at every new database |
+| `OCISYNC_MALWARE_DB_MAX_AGE` | `72h` | When the ClamAV database counts as too old: a warning and a metric |
 
 ## Firewall allowlist
 
@@ -471,6 +477,119 @@ Change the limits under Platform → Vulnerability databases.
 Turning off `trivy-db` makes RPM distributions unscannable: OSV cannot judge them. A new
 database means a new scan of everything that is current, from stored inventories.
 
+## Malware scanning
+
+A compromised upstream image can hold a malicious file and no known CVE. With malware
+scanning on, the builder scans every layer of every platform of each image, and each
+chart archive, with [ClamAV](https://www.clamav.net)'s clamd. It sends the files one by
+one, as it decompresses the layer: nothing is unpacked to disk. Any detection blocks the
+image (status *blocked*), unless a risk manager overrides it. It is off by default:
+then nothing is scanned, and clamd is never contacted.
+
+ClamAV is GPL. OCI Sync does not link it: it talks to clamd over TCP (`INSTREAM`), so
+clamd runs as a service of its own. Other engines can be added behind the same
+interface.
+
+### Enable it
+
+On, the builder needs a clamd that answers before it starts: it waits up to 3 minutes
+for one that is still loading its database, then stops with a message that says what is
+wrong. Platform → Vulnerability databases shows the ClamAV database's version and age.
+
+* **Compose**: in `.env`, `COMPOSE_PROFILES=malware`, `MALWARE_ENABLED=true` and
+  `CLAMD_ADDRESS=clamav:3310`. The profile runs `clamav/clamav` with freshclam, and keeps
+  the signatures in the volume `clamav-db`. The first start downloads a few hundred MB.
+* **Helm, clamd deployed by the chart**:
+  `malwareScan: {enabled: true, clamav: {deploy: true}}`. It runs clamd and freshclam in
+  a StatefulSet with a volume for the signatures, with 2 GiB of memory requested and 4 GiB
+  allowed: the signatures take 1 to 2 GB, twice that while a new database loads. Its
+  image starts as root to own its volume, then runs as the user `clamav`: its namespace
+  needs the "baseline" Pod Security Standard. Only the builder may reach it.
+* **An existing clamd**: `malwareScan: {enabled: true, clamav: {address: clamd.security:3310}}`
+  (`OCISYNC_CLAMD_ADDRESS`), and its address in `networkPolicy.clamd.to`. clamd must
+  listen on TCP (`TCPSocket`).
+
+freshclam updates the signatures every hour when it can reach `database.clamav.net`,
+directly or through the proxy (the chart passes `proxy.url` to it). **Air-gapped**, run
+a private mirror with [cvdupdate](https://github.com/Cisco-Talos/cvdupdate) where the
+internet is reachable, through the proxy (`cvd config set --dbdir …`, then `cvd update`
+each day and `cvd serve`, or serve the directory with any web server), and point
+freshclam at it: `malwareScan.clamav.privateMirror: https://clamav-mirror.internal`
+with Helm, or `FRESHCLAM_CONF_PrivateMirror=https://clamav-mirror.internal` in
+`clamav.env` next to `compose.yaml`. A database older than `OCISYNC_MALWARE_DB_MAX_AGE`
+(3 days) raises a warning, the metric `ocisync_malware_db_age_seconds` and the alert
+`OCISyncMalwareDatabaseStale`. Scans go on with it.
+
+### Limits
+
+| Builder | Chart | Default | |
+|---|---|---|---|
+| `OCISYNC_MALWARE_MAX_FILE_MB` | `maxFileMB` | `100` | A larger file is skipped. clamd's `StreamMaxLength` (and `MaxFileSize`) must be at least this: the chart and the Compose profile set both to 100M |
+| `OCISYNC_MALWARE_MAX_LAYER_GB` | `maxLayerGB` | `10` | Unpacked. The rest of a larger layer is skipped |
+| `OCISYNC_MALWARE_LAYER_TIMEOUT` | `layerTimeout` | `15m` | Per layer |
+| `OCISYNC_MALWARE_CONCURRENCY` | `concurrency` | `4` | Files scanned at once, across every run. At most clamd's `MaxThreads` |
+| `OCISYNC_MALWARE_RESCAN_AFTER` | `rescanAfter` | `24h` | How long a result made with an older database stays current |
+
+A file that is over a limit, or that clamd cannot read, is **skipped with its reason,
+never taken as clean**. What a project does then is its setting (Settings → *Push what
+could not be scanned for malware completely*): fail closed, the default, makes the image
+*incomplete*; fail open pushes it, and the gate's reason in the attestation says what was
+not scanned. A clamd that fails or times out counts the same way. A detection blocks
+either way.
+
+clamd has limits of its own: `MaxScanSize` and `MaxFiles` bound what it reads inside an
+archive, and it says nothing of what goes beyond them, unless `AlertExceedsMax yes`,
+which reports it as `Heuristics.Limits.Exceeded`: a detection, which then blocks.
+
+Results are kept by layer digest: a layer that many images share is scanned once. A
+result is current while clamd has the database it was made with, or for
+`OCISYNC_MALWARE_RESCAN_AFTER` after that; then the next run of a rule that selects it
+scans it again, with the database there is then. `0s` rescans at every new database,
+which with hourly updates means every layer, every hour. A rescan that finds something
+in an image that was pushed makes its next attestation `"admitted": false`, within the
+hour.
+
+### Overrides
+
+A detection that is a false positive is let through by an **override**: a developer or
+owner asks for it from the image page (Images → the platform → Malware), with a
+justification and an expiry no later than a High risk may be accepted (8 months by
+default), and a risk manager other than them validates it, as for a
+[risk acceptance](#risk-acceptances-as-vex). It covers that one file, in that one layer,
+flagged by that one signature, in that one project: anything else in the image still
+blocks. The requests are under Risk whitelist → Malware overrides; their notifications
+are those of risk requests. Each step is in the audit log. A risk manager can reject a
+validated override, which revokes it like a risk. Overrides are not VEX statements.
+
+The admission attestation has a `malware` gate with the engine, the database version, and
+the numbers of files scanned and skipped, and lists each override it relies on in
+`malwareOverrides`. The full result is attached to each platform image as a referrer of
+type `application/vnd.ocisync.malware-report.v1+json`: every layer, its database, what
+was skipped and why, and each detection with its path and signature.
+
+```sh
+oras discover --artifact-type application/vnd.ocisync.malware-report.v1+json $IMAGE@$PLATFORM_DIGEST
+```
+
+### What it detects
+
+ClamAV finds known malware by signature: viruses, trojans, web shells, miners,
+backdoored binaries and scripts whose samples are in its database, as well as some
+malicious documents and packed executables. It looks inside archives in a layer (zip,
+jar, tar, gzip and others) itself, within its limits.
+
+It does not find:
+
+* what is not known yet: a new or targeted implant has no signature;
+* malicious code that looks ordinary: a typosquatted package, a compromised dependency,
+  a backdoor in source code or a build script. Those are a matter for provenance
+  (upstream trust policies), the SBOM and review;
+* what happens at runtime: an image that downloads something when it starts is clean
+  when it is scanned;
+* what is skipped: files over the limits, and what clamd does not read in an archive.
+
+A clean result means that nothing known was found, not that the image is safe.
+
 ## People and roles
 
 | Role | Given by | May |
@@ -513,6 +632,9 @@ of the decision, attached to it as a referrer before its tag is moved. Its predi
 and its version, the upstream image and its original digest, the version of the risk and
 trust policies, each gate with its result and reason, the digests of the SBOMs and scan
 reports, and each accepted risk with its justification, requester, approvers and expiry.
+With [malware scanning](#malware-scanning) on, there is a `malware` gate too, and the
+overrides it relies on. Fields are only added to this predicate, never removed or
+changed, and each added one is optional: the schema describes them all.
 
 The SBOM is CycloneDX JSON, made by syft, which Dependency-Track and most tools read; with
 `OCISYNC_SBOM_FORMATS=cyclonedx,spdx` there is an SPDX JSON one as well. Each is a referrer
@@ -643,6 +765,11 @@ exports these, next to Go's and the process' own:
 | `ocisync_tags`, `ocisync_pushed_tags` | Tags by their newest state, and those in the internal registry |
 | `ocisync_risks_pending`, `ocisync_risks_expiring` | Waiting for a decision; ending within 30 days |
 | `ocisync_notifications_unsent` | Mail and webhooks that fail |
+| `ocisync_malware_enabled`, `ocisync_malware_engine_failing`, `ocisync_malware_db_age_seconds`, `ocisync_malware_db_max_age_seconds` | [Malware scanning](#malware-scanning) and the ClamAV database. The rest are there only while it is on |
+| `ocisync_malware_layers_scanned_total`, `ocisync_malware_layers_infected_total`, `ocisync_malware_layers_failed_total`, `ocisync_malware_cache_hits_total` | Layers scanned, with a detection, whose scan did not finish, and whose result was current |
+| `ocisync_malware_detections_total`, `ocisync_malware_skipped_files_total` | Files flagged, and not scanned |
+| `ocisync_malware_scan_seconds_total` | Time spent scanning: divided by the layers scanned, the time per layer |
+| `ocisync_malware_overrides_pending` | Overrides waiting for a decision |
 
 The API exports `ocisync_http_request_seconds`, by operation and status.
 
@@ -663,6 +790,9 @@ The API exports `ocisync_http_request_seconds`, by operation and status.
 | What you see | Why |
 |---|---|
 | Every image is *incomplete* | A database is missing or too old: Platform → Vulnerability databases. Right after the installation, the first download takes a while |
+| *blocked*: "malware found" | The image page's Malware card says which file, layer and signature. A false positive needs an [override](#overrides) |
+| *incomplete*: "malware scan … not scanned completely" | A file over a [limit](#limits), or clamd failed or timed out. Raise the limit (and clamd's `StreamMaxLength` with it), or let the project fail open |
+| The builder does not start: "clamd at … does not answer" | `OCISYNC_CLAMD_ADDRESS`, the network policy, or clamd without a database yet: its first start downloads one |
 | *incomplete*: Maven | The mirror answered 429 or 5xx. The run tries again by itself |
 | *failed*: no signing key is active | Add one and activate it, or [switch signing off](#without-signing) |
 | OCI Sync does not start: "…is not true" | A setting of a service whose [switch](#switches) is off. Switch it on, or remove the setting |

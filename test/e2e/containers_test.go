@@ -105,6 +105,15 @@ func (s *containers) prepare(f *files) {
 	s.service("ldap", testcontainers.ContainerRequest{Image: s.img["glauth"], Entrypoint: []string{"/app/glauth", "-c", "/state/glauth.cfg"}, ExposedPorts: []string{"3893/tcp"}, HostConfigModifier: s.mounted, WaitingFor: wait.ForListeningPort("3893/tcp").SkipInternalCheck()})
 }
 
+// clamd runs the image of compose's malware profile with the test's signatures
+// only: no freshclam, and nothing downloaded.
+func (s *containers) clamd() string {
+	s.f.write("clamd.conf", []byte(clamdConf("/state/clamav", "0.0.0.0", 3310)))
+	s.service("clamav", testcontainers.ContainerRequest{Image: s.img["clamav"], Cmd: []string{"--foreground", "--config-file=/state/clamd.conf"},
+		ExposedPorts: []string{"3310/tcp"}, HostConfigModifier: s.mounted, WaitingFor: wait.ForListeningPort("3310/tcp").SkipInternalCheck().WithStartupTimeout(2 * time.Minute)})
+	return "clamav:3310"
+}
+
 func (s *containers) outside(name, port string) string {
 	h, err := s.c[name].PortEndpoint(s.ctx, port+"/tcp", "")
 	must(s.t, err)

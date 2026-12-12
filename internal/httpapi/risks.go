@@ -110,7 +110,9 @@ func entryComponents(e gen.RiskEntry) []string {
 
 func decide(ctx context.Context, q *gen.Queries, entry uuid.UUID, action, comment string) error {
 	p := principal(ctx)
-	return q.AddDecision(ctx, gen.AddDecisionParams{EntryID: entry, ActorID: p.UserID, Actor: p.Username, Action: action, Comment: comment})
+	// Evaluation mode lets the one account decide on its own requests; the
+	// database refuses that for any other decision.
+	return q.AddDecision(ctx, gen.AddDecisionParams{EntryID: entry, ActorID: p.UserID, Actor: p.Username, Action: action, Comment: comment, Evaluation: p.Evaluation})
 }
 
 func auditEntry(e gen.RiskEntry, a risk.Assessment) audit.State {

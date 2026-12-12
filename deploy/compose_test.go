@@ -93,8 +93,9 @@ func TestComposeMinimal(t *testing.T) {
 		}
 	}
 	for n, want := range map[string]map[string]string{
-		"api":     {"OCISYNC_LDAP_ENABLED": "false", "OCISYNC_ADMIN_USERNAME": "admin", "OCISYNC_ADMIN_PASSWORD_FILE": "", "OCISYNC_LDAP_URL": "", "OCISYNC_LDAP_CA_FILE": ""},
-		"builder": {"OCISYNC_SIGNING_ENABLED": "false", "OCISYNC_EMAIL_ENABLED": "false", "OCISYNC_WEBHOOKS_ENABLED": "false", "OCISYNC_SIGN_KEY_DIR": "", "OCISYNC_SIGN_VAULT_ADDR": "", "OCISYNC_SIGN_VAULT_TOKEN_PATH": "", "OCISYNC_SMTP_HOST": "", "OCISYNC_SMTP_CA_FILE": ""},
+		"api": {"OCISYNC_LDAP_ENABLED": "false", "OCISYNC_ADMIN_USERNAME": "admin", "OCISYNC_ADMIN_PASSWORD_FILE": "", "OCISYNC_LDAP_URL": "", "OCISYNC_LDAP_CA_FILE": ""},
+		"builder": {"OCISYNC_SIGNING_ENABLED": "false", "OCISYNC_EMAIL_ENABLED": "false", "OCISYNC_WEBHOOKS_ENABLED": "false", "OCISYNC_SIGN_KEY_DIR": "", "OCISYNC_SIGN_VAULT_ADDR": "", "OCISYNC_SIGN_VAULT_TOKEN_PATH": "", "OCISYNC_SMTP_HOST": "", "OCISYNC_SMTP_CA_FILE": "",
+			"OCISYNC_MALWARE_ENABLED": "false", "OCISYNC_CLAMD_ADDRESS": ""},
 	} {
 		for k, v := range want {
 			if got := p.Services[n].Environment[k]; got == nil || *got != v {
@@ -117,6 +118,39 @@ func TestComposeMinimal(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(state, f)); err != nil {
 			t.Error(err)
 		}
+	}
+}
+
+// --profile malware adds clamd and freshclam, with a database that persists.
+// The builder waits for it to be healthy, and only when it is there.
+func TestComposeMalware(t *testing.T) {
+	dir, _ := devState(t)
+	if d := compose(t, dir, nil).Services["builder"].DependsOn["clamav"]; d.Required {
+		t.Errorf("without the profile the builder waits for clamav: %+v", d)
+	}
+	p := compose(t, dir, map[string]string{"MALWARE_ENABLED": "true", "CLAMD_ADDRESS": "clamav:3310"}, "malware")
+	c, ok := p.Services["clamav"]
+	if !ok {
+		t.Fatal("no clamav")
+	}
+	if !strings.HasPrefix(c.Image, "clamav/clamav:") || !strings.Contains(c.Image, "@sha256:") || c.HealthCheck == nil || c.MemLimit < 1<<30 {
+		t.Errorf("%s %+v %d", c.Image, c.HealthCheck, c.MemLimit)
+	}
+	if len(c.Volumes) != 1 || c.Volumes[0].Source != "clamav-db" || c.Volumes[0].Target != "/var/lib/clamav" {
+		t.Errorf("%+v", c.Volumes)
+	}
+	// clamd accepts as large a file as the builder sends.
+	if got := c.Environment["CLAMD_CONF_StreamMaxLength"]; got == nil || *got != "100M" {
+		t.Errorf("StreamMaxLength %v", got)
+	}
+	b := p.Services["builder"]
+	for k, v := range map[string]string{"OCISYNC_MALWARE_ENABLED": "true", "OCISYNC_CLAMD_ADDRESS": "clamav:3310"} {
+		if got := b.Environment[k]; got == nil || *got != v {
+			t.Errorf("%s=%v", k, got)
+		}
+	}
+	if d, ok := b.DependsOn["clamav"]; !ok || d.Condition != types.ServiceConditionHealthy {
+		t.Errorf("%+v", b.DependsOn)
 	}
 }
 

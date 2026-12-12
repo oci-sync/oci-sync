@@ -56,6 +56,19 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: Two updates of the {{ $labels.feed }} database failed
+      - alert: OCISyncMalwareDatabaseStale
+        expr: ocisync_malware_db_age_seconds > ocisync_malware_db_max_age_seconds
+        labels: {severity: warning}
+        annotations:
+          summary: The ClamAV database is {{ $value | humanizeDuration }} old
+          description: New malware is not detected. Check that freshclam, or the private mirror it reads, is updating it.
+      - alert: OCISyncMalwareEngineFailing
+        expr: ocisync_malware_engine_failing == 1
+        for: 30m
+        labels: {severity: critical}
+        annotations:
+          summary: clamd does not answer
+          description: Nothing is scanned for malware, so projects that fail closed push nothing.
       - alert: OCISyncCacheNearQuota
         expr: ocisync_cache_used_bytes / ocisync_cache_quota_bytes >= 0.9
         for: 15m

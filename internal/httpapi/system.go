@@ -27,7 +27,7 @@ func (s *server) GetSystemStatus(ctx context.Context, _ oas.GetSystemStatusReque
 		return nil, err
 	}
 	return oas.GetSystemStatus200JSONResponse{EvaluationMode: !set.SignImages, Signing: set.SignImages, SigningKeyActive: err == nil,
-		Email: set.EmailEnabled, Webhooks: set.WebhooksEnabled, Ldap: !s.Auth.Alone(), BuilderStartedAt: set.BuilderStartedAt}, nil
+		Email: set.EmailEnabled, Webhooks: set.WebhooksEnabled, Ldap: !s.Auth.Alone(), BuilderStartedAt: set.BuilderStartedAt, MalwareScan: set.MalwareEnabled}, nil
 }
 
 func (s *server) toBackfill(ctx context.Context, b gen.SigningBackfill) (oas.SigningBackfill, error) {

@@ -110,7 +110,7 @@ func (q *Queries) CreateLocalAdmin(ctx context.Context, arg CreateLocalAdminPara
 }
 
 const createProject = `-- name: CreateProject :one
-INSERT INTO projects (slug, display_name, description) VALUES ($1, $2, $3) RETURNING id, slug, display_name, description, archived_at, created_at, owners_only_rules, window_start, window_end, policy
+INSERT INTO projects (slug, display_name, description) VALUES ($1, $2, $3) RETURNING id, slug, display_name, description, archived_at, created_at, owners_only_rules, window_start, window_end, policy, malware_fail_open
 `
 
 type CreateProjectParams struct {
@@ -133,6 +133,7 @@ func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) (P
 		&i.WindowStart,
 		&i.WindowEnd,
 		&i.Policy,
+		&i.MalwareFailOpen,
 	)
 	return i, err
 }
@@ -308,7 +309,7 @@ func (q *Queries) InsertAudit(ctx context.Context, arg InsertAuditParams) error 
 }
 
 const listAllProjects = `-- name: ListAllProjects :many
-SELECT id, slug, display_name, description, archived_at, created_at, owners_only_rules, window_start, window_end, policy FROM projects ORDER BY slug
+SELECT id, slug, display_name, description, archived_at, created_at, owners_only_rules, window_start, window_end, policy, malware_fail_open FROM projects ORDER BY slug
 `
 
 func (q *Queries) ListAllProjects(ctx context.Context) ([]Project, error) {
@@ -331,6 +332,7 @@ func (q *Queries) ListAllProjects(ctx context.Context) ([]Project, error) {
 			&i.WindowStart,
 			&i.WindowEnd,
 			&i.Policy,
+			&i.MalwareFailOpen,
 		); err != nil {
 			return nil, err
 		}
@@ -558,7 +560,7 @@ func (q *Queries) ListPlatformRoles(ctx context.Context) ([]ListPlatformRolesRow
 }
 
 const listProjectsByIDs = `-- name: ListProjectsByIDs :many
-SELECT id, slug, display_name, description, archived_at, created_at, owners_only_rules, window_start, window_end, policy FROM projects WHERE id = ANY($1::uuid[]) ORDER BY slug
+SELECT id, slug, display_name, description, archived_at, created_at, owners_only_rules, window_start, window_end, policy, malware_fail_open FROM projects WHERE id = ANY($1::uuid[]) ORDER BY slug
 `
 
 func (q *Queries) ListProjectsByIDs(ctx context.Context, ids []uuid.UUID) ([]Project, error) {
@@ -581,6 +583,7 @@ func (q *Queries) ListProjectsByIDs(ctx context.Context, ids []uuid.UUID) ([]Pro
 			&i.WindowStart,
 			&i.WindowEnd,
 			&i.Policy,
+			&i.MalwareFailOpen,
 		); err != nil {
 			return nil, err
 		}
@@ -688,7 +691,7 @@ func (q *Queries) LocalAccount(ctx context.Context) (User, error) {
 }
 
 const lockProject = `-- name: LockProject :one
-SELECT id, slug, display_name, description, archived_at, created_at, owners_only_rules, window_start, window_end, policy FROM projects WHERE id = $1 FOR UPDATE
+SELECT id, slug, display_name, description, archived_at, created_at, owners_only_rules, window_start, window_end, policy, malware_fail_open FROM projects WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockProject(ctx context.Context, id uuid.UUID) (Project, error) {
@@ -705,6 +708,7 @@ func (q *Queries) LockProject(ctx context.Context, id uuid.UUID) (Project, error
 		&i.WindowStart,
 		&i.WindowEnd,
 		&i.Policy,
+		&i.MalwareFailOpen,
 	)
 	return i, err
 }
@@ -791,7 +795,7 @@ func (q *Queries) PlatformRolesOf(ctx context.Context, userID uuid.UUID) ([]stri
 }
 
 const projectByID = `-- name: ProjectByID :one
-SELECT id, slug, display_name, description, archived_at, created_at, owners_only_rules, window_start, window_end, policy FROM projects WHERE id = $1
+SELECT id, slug, display_name, description, archived_at, created_at, owners_only_rules, window_start, window_end, policy, malware_fail_open FROM projects WHERE id = $1
 `
 
 func (q *Queries) ProjectByID(ctx context.Context, id uuid.UUID) (Project, error) {
@@ -808,6 +812,7 @@ func (q *Queries) ProjectByID(ctx context.Context, id uuid.UUID) (Project, error
 		&i.WindowStart,
 		&i.WindowEnd,
 		&i.Policy,
+		&i.MalwareFailOpen,
 	)
 	return i, err
 }
@@ -990,7 +995,7 @@ func (q *Queries) RiskManagedBy(ctx context.Context, userID uuid.UUID) ([]uuid.U
 
 const setProjectArchived = `-- name: SetProjectArchived :one
 UPDATE projects SET archived_at = CASE WHEN $2::boolean THEN coalesce(archived_at, now()) END
-WHERE id = $1 RETURNING id, slug, display_name, description, archived_at, created_at, owners_only_rules, window_start, window_end, policy
+WHERE id = $1 RETURNING id, slug, display_name, description, archived_at, created_at, owners_only_rules, window_start, window_end, policy, malware_fail_open
 `
 
 type SetProjectArchivedParams struct {
@@ -1012,6 +1017,7 @@ func (q *Queries) SetProjectArchived(ctx context.Context, arg SetProjectArchived
 		&i.WindowStart,
 		&i.WindowEnd,
 		&i.Policy,
+		&i.MalwareFailOpen,
 	)
 	return i, err
 }
@@ -1052,8 +1058,8 @@ func (q *Queries) UnassignRiskManager(ctx context.Context, arg UnassignRiskManag
 }
 
 const updateProject = `-- name: UpdateProject :one
-UPDATE projects SET display_name = $2, description = $3, owners_only_rules = $4, window_start = $5, window_end = $6
-WHERE id = $1 RETURNING id, slug, display_name, description, archived_at, created_at, owners_only_rules, window_start, window_end, policy
+UPDATE projects SET display_name = $2, description = $3, owners_only_rules = $4, window_start = $5, window_end = $6, malware_fail_open = $7
+WHERE id = $1 RETURNING id, slug, display_name, description, archived_at, created_at, owners_only_rules, window_start, window_end, policy, malware_fail_open
 `
 
 type UpdateProjectParams struct {
@@ -1063,6 +1069,7 @@ type UpdateProjectParams struct {
 	OwnersOnlyRules bool
 	WindowStart     *int32
 	WindowEnd       *int32
+	MalwareFailOpen bool
 }
 
 func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (Project, error) {
@@ -1073,6 +1080,7 @@ func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (P
 		arg.OwnersOnlyRules,
 		arg.WindowStart,
 		arg.WindowEnd,
+		arg.MalwareFailOpen,
 	)
 	var i Project
 	err := row.Scan(
@@ -1086,6 +1094,7 @@ func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (P
 		&i.WindowStart,
 		&i.WindowEnd,
 		&i.Policy,
+		&i.MalwareFailOpen,
 	)
 	return i, err
 }

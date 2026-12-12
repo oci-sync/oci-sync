@@ -25,6 +25,7 @@ import (
 	"ocisync/internal/db"
 	"ocisync/internal/db/gen"
 	"ocisync/internal/gate"
+	"ocisync/internal/malware"
 	"ocisync/internal/registry"
 	"ocisync/internal/scan"
 	"ocisync/internal/target"
@@ -349,7 +350,28 @@ func (p *Pipeline) again(ctx context.Context, q *gen.Queries, pl *plan) (judgeme
 	if j.acc, err = p.accept(ctx, q, pl.rule.ProjectID, pl.reg.ID, pl.item.Repository, &in); err != nil {
 		return j, err
 	}
-	return j, verdict(gate.Decide(in))
+	if err := verdict(gate.Decide(in)); err != nil {
+		return j, err
+	}
+	if !p.malwareOn() {
+		return j, nil
+	}
+	// The malware gate, on the newest results and the overrides as they are.
+	if err := q.ShareMalwareOverrides(ctx, pl.rule.ProjectID); err != nil {
+		return j, err
+	}
+	if j.malware, err = malwareOf(ctx, q, pl.images); err != nil {
+		return j, err
+	}
+	ov, err := p.overridesOf(ctx, q, pl.rule.ProjectID)
+	if err != nil {
+		return j, err
+	}
+	sums := make([]malware.Summary, 0, len(pl.images))
+	for _, id := range pl.images {
+		sums = append(sums, j.malware[id])
+	}
+	return j, malwareVerdict(ov.decide(sums))
 }
 
 // verdict turns a decision that is not a pass into an outcome.
@@ -718,6 +740,11 @@ func (p *Pipeline) attach(ctx context.Context, repo *target.Repo, pl *plan, img 
 		return err
 	}
 	ev.ScanReport = &attest.Ref{MediaType: ReportType, Digest: d.Digest.String()}
+	if p.malwareOn() {
+		if err := p.attachMalware(ctx, repo, pl, img, subject, &ev); err != nil {
+			return err
+		}
+	}
 	if pl.evidence == nil {
 		pl.evidence = map[string]attest.Evidence{}
 	}

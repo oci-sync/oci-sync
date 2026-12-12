@@ -98,6 +98,7 @@ func NewBuilder(store *db.Store, conn *registry.Connector, work *Work) (*Client,
 		river.AddWorker(w, &backfillWorker{p: work.Pipeline})
 		river.AddWorker(w, &reconcileWorker{store: store, p: work.Pipeline})
 		river.AddWorker(w, &reattestWorker{p: work.Pipeline})
+		river.AddWorker(w, &malwareDBWorker{p: work.Pipeline})
 		queues[queueItems], queues[queueFeeds] = river.QueueConfig{MaxWorkers: 4}, river.QueueConfig{MaxWorkers: 1}
 		periodic = append(periodic,
 			river.NewPeriodicJob(every("0 */6 * * *"), func() (river.JobArgs, *river.InsertOpts) { return MirrorFeeds{}, nil }, nil),
@@ -108,6 +109,11 @@ func NewBuilder(store *db.Store, conn *registry.Connector, work *Work) (*Client,
 			river.NewPeriodicJob(river.PeriodicInterval(time.Hour), func() (river.JobArgs, *river.InsertOpts) { return Reattest{}, nil }, &river.PeriodicJobOpts{RunOnStart: true}),
 			river.NewPeriodicJob(every("0 8 * * *"), func() (river.JobArgs, *river.InsertOpts) { return Remind{}, nil }, nil),
 			river.NewPeriodicJob(every("0 7 * * *"), func() (river.JobArgs, *river.InsertOpts) { return CleanCache{}, nil }, nil))
+		if work.Pipeline.Malware.Scanner != nil {
+			// freshclam checks for updates every hour or two: this sees them soon after.
+			periodic = append(periodic, river.NewPeriodicJob(river.PeriodicInterval(15*time.Minute),
+				func() (river.JobArgs, *river.InsertOpts) { return MalwareDB{}, nil }, &river.PeriodicJobOpts{RunOnStart: true}))
+		}
 	}
 	return river.NewClient(riverpgxv5.New(store.Pool), &river.Config{
 		Logger:       quiet(),

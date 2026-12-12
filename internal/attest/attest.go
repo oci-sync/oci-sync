@@ -48,6 +48,7 @@ const (
 	GateScan     = "scan"               // every platform scanned completely, with fresh databases
 	GateVulns    = "vulnerabilities"    // every Critical and High finding has a valid accepted risk
 	GateUpstream = "upstream-signature" // the trust policies in scope are satisfied
+	GateMalware  = "malware"            // no detection without an override (US-06); only when malware scanning is on
 )
 
 // Statement is an in-toto Statement v1 with this predicate.
@@ -83,6 +84,9 @@ type Predicate struct {
 	// VEX is the OpenVEX attestation of the accepted risks, attached with this
 	// one: the digest of its in-toto statement. Absent when none is relied on.
 	VEX *Ref `json:"vex,omitempty"`
+	// MalwareOverrides are the risk managers' overrides of detections that the
+	// malware gate relies on. Absent when malware scanning is off.
+	MalwareOverrides []MalwareOverride `json:"malwareOverrides,omitempty"`
 	// Timestamp is when this decision was made. Kyverno's cosign verifier uses
 	// it to pick the newest attestation.
 	Timestamp  time.Time   `json:"timestamp"`
@@ -134,11 +138,29 @@ type Trust struct {
 	Policies []string `json:"policies"`
 }
 
-// Gate is one check's result.
+// Gate is one check's result. The malware gate says what it scanned with.
 type Gate struct {
-	Gate   string `json:"gate"`
-	Passed bool   `json:"passed"`
-	Reason string `json:"reason"`
+	Gate         string `json:"gate"`
+	Passed       bool   `json:"passed"`
+	Reason       string `json:"reason"`
+	Engine       string `json:"engine,omitempty"`
+	DBVersion    string `json:"dbVersion,omitempty"`
+	ScannedFiles *int   `json:"scannedFiles,omitempty"`
+	SkippedFiles *int   `json:"skippedFiles,omitempty"`
+}
+
+// MalwareOverride lets one detection through: one file of one layer, flagged
+// by one signature.
+type MalwareOverride struct {
+	ID            uuid.UUID `json:"id"`
+	Layer         string    `json:"layer"`
+	Path          string    `json:"path"`
+	Signature     string    `json:"signature"`
+	Justification string    `json:"justification"`
+	Requester     string    `json:"requester"`
+	Approvers     []string  `json:"approvers"`
+	// Expires is the last day it is valid, in UTC.
+	Expires string `json:"expires"`
 }
 
 // Evidence is what was attached to one platform image, by digest.
@@ -147,6 +169,8 @@ type Evidence struct {
 	Digest     string `json:"digest"`
 	SBOMs      []Ref  `json:"sboms"`
 	ScanReport *Ref   `json:"scanReport,omitempty"`
+	// MalwareReport is the malware scan's report, when malware scanning is on.
+	MalwareReport *Ref `json:"malwareReport,omitempty"`
 }
 
 // Ref is a referrer in the internal registry.
@@ -214,6 +238,11 @@ func Marshal(s Statement) ([]byte, error) {
 	if s.Predicate.Evidence == nil {
 		s.Predicate.Evidence = []Evidence{}
 	}
+	for _, o := range p.MalwareOverrides {
+		if o.Layer == "" || o.Signature == "" || len(o.Approvers) == 0 {
+			return nil, fmt.Errorf("%s: a malware override names its layer and signature, and who validated it", o.ID)
+		}
+	}
 	if s.Predicate.Risks == nil {
 		s.Predicate.Risks = []Risk{}
 	}
@@ -262,14 +291,18 @@ func RenewBefore(lifetime time.Duration) time.Duration {
 type Current struct {
 	Admitted   bool
 	Risks      []uuid.UUID
+	Overrides  []uuid.UUID // malware overrides
 	Key        uuid.UUID
 	ValidUntil time.Time
 }
 
 // Next is what a new attestation would say now.
 type Next struct {
-	Admitted   bool
-	Risks      []uuid.UUID
+	Admitted  bool
+	Risks     []uuid.UUID
+	Overrides []uuid.UUID
+	// Refusal says why it is no longer admitted, when it is not for a risk.
+	Refusal    string
 	Key        uuid.UUID
 	ValidUntil time.Time
 }
@@ -281,11 +314,16 @@ type Next struct {
 func Due(c Current, n Next, now time.Time, lifetime time.Duration) (bool, string) {
 	switch {
 	case c.Admitted && !n.Admitted:
+		if n.Refusal != "" {
+			return true, n.Refusal
+		}
 		return true, "an accepted risk it relied on expired or was revoked"
 	case !c.Admitted && n.Admitted:
 		return true, "it is admitted again"
 	case n.Admitted && !sameSet(c.Risks, n.Risks):
 		return true, "the accepted risks it relies on changed"
+	case n.Admitted && !sameSet(c.Overrides, n.Overrides):
+		return true, "the malware overrides it relies on changed"
 	case n.Admitted && c.Key == uuid.Nil && n.Key != uuid.Nil:
 		return true, "signing was turned on"
 	case n.Admitted && c.Key != n.Key && n.Key != uuid.Nil:

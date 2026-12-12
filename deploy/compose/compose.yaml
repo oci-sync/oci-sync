@@ -7,7 +7,8 @@
 #
 # ./dev.sh up adds what development needs, in ./state: an upstream registry, a
 # directory and a mailbox (--profile dev), and with ./dev.sh up signing OpenBao and
-# its agent (--profile signing). As a production baseline, every address outside
+# its agent (--profile signing). --profile malware adds ClamAV, with
+# MALWARE_ENABLED=true and CLAMD_ADDRESS=clamav:3310 in .env. As a production baseline, every address outside
 # comes from a variable, in .env next to this file.
 name: oci-sync-dev
 
@@ -113,12 +114,19 @@ services:
       OCISYNC_SMTP_FROM: ${SMTP_FROM:-}
       OCISYNC_SMTP_CA_FILE: ${SMTP_HOST:+/state/ca.pem}
       OCISYNC_WEBHOOKS_ENABLED: ${WEBHOOKS_ENABLED:-false}
+      # Off: nothing is scanned for malware and clamd is never contacted. On, with
+      # --profile malware: CLAMD_ADDRESS=clamav:3310, or the host:port of your clamd.
+      OCISYNC_MALWARE_ENABLED: ${MALWARE_ENABLED:-false}
+      OCISYNC_CLAMD_ADDRESS: ${CLAMD_ADDRESS:-}
+      OCISYNC_MALWARE_MAX_FILE_MB: ${MALWARE_MAX_FILE_MB:-}
       # A laptop has no corporate proxy. In production: PROXY_URL, and DIRECT=false.
       OCISYNC_PROXY_URL: ${PROXY_URL:-}
       OCISYNC_FEEDS_DIRECT: ${DIRECT:-true}
       OCISYNC_MAVEN_DIRECT: ${DIRECT:-true}
     volumes: ["${STATE:-state}:/state:ro", "${BUILDER_DATA:-builder-data}:/home/nonroot", "${AGENT:-agent}:/agent:ro"]
-    depends_on: {migrate: {condition: service_completed_successfully}}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      clamav: {condition: service_healthy, required: false} # loads its database first
 
   # An upstream registry to try things with, without the internet.
   upstream:
@@ -175,6 +183,29 @@ services:
     tmpfs: ["/tmp:mode=1777,size=16m"]
     restart: unless-stopped
 
+  # Malware scanning, for --profile malware: clamd, and freshclam updating its
+  # signatures every hour into the volume clamav-db. StreamMaxLength must be at
+  # least MALWARE_MAX_FILE_MB (100 by default): a larger file is skipped, never
+  # taken as clean. Air-gapped, in clamav.env next to this file:
+  # FRESHCLAM_CONF_PrivateMirror=https://mirror.internal/clamav (a cvdupdate
+  # mirror), or FRESHCLAM_CONF_HTTPProxyServer and FRESHCLAM_CONF_HTTPProxyPort.
+  clamav:
+    image: clamav/clamav:1.5.5@sha256:cc5dfc094ba3afcec914ce00a860e9263d24ac6625131fc69c943cdd2bae5f56
+    profiles: [malware]
+    environment:
+      CLAMD_CONF_StreamMaxLength: ${CLAMD_STREAM_MAX:-100M}
+      CLAMD_CONF_MaxFileSize: ${CLAMD_STREAM_MAX:-100M}
+      CLAMD_CONF_MaxThreads: ${CLAMD_THREADS:-4}
+      FRESHCLAM_CHECKS: ${FRESHCLAM_CHECKS:-24}
+    env_file: [{path: clamav.env, required: false}]
+    volumes: ["${CLAMAV_DB:-clamav-db}:/var/lib/clamav"]
+    healthcheck: {test: ["CMD", "clamdcheck.sh"], interval: 30s, start_period: 6m}
+    mem_limit: 2g
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
   # One-off commands: docker compose run --rm tool <command>
   tool:
     <<: *app
@@ -191,3 +222,4 @@ volumes:
   agent: {}
   upstream-data: {}
   openbao-data: {}
+  clamav-db: {}

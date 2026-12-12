@@ -32,7 +32,7 @@ SELECT * FROM risk_assessments WHERE entry_id = $1 ORDER BY version;
 -- name: LatestAssessment :one
 SELECT * FROM risk_assessments WHERE entry_id = $1 ORDER BY version DESC LIMIT 1;
 -- name: AddDecision :exec
-INSERT INTO risk_decisions (entry_id, actor_id, actor, action, comment) VALUES ($1, $2, $3, $4, $5);
+INSERT INTO risk_decisions (entry_id, actor_id, actor, action, comment, evaluation) VALUES ($1, $2, $3, $4, $5, $6);
 -- name: Decisions :many
 SELECT * FROM risk_decisions WHERE entry_id = $1 ORDER BY id;
 -- name: Validators :many

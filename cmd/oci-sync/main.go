@@ -37,6 +37,7 @@ import (
 	"ocisync/internal/egress"
 	"ocisync/internal/httpapi"
 	"ocisync/internal/jobs"
+	"ocisync/internal/malware"
 	"ocisync/internal/maven"
 	"ocisync/internal/metrics"
 	"ocisync/internal/notify"
@@ -419,6 +420,10 @@ func newWork(ctx context.Context, cfg *config.Config, store *db.Store, conn *reg
 	if err != nil {
 		return nil, err
 	}
+	mal, err := newMalware(ctx, cfg.Malware)
+	if err != nil {
+		return nil, err
+	}
 	ends := endpoints{store: store, cfg: cfg, feeds: feeds, maven: mvn, proxied: eg.ProxyURL != nil}
 	if err := ends.configured(ctx); err != nil {
 		return nil, err
@@ -426,9 +431,48 @@ func newWork(ctx context.Context, cfg *config.Config, store *db.Store, conn *reg
 	return &jobs.Work{Endpoints: ends.seen, Cache: ca, Feeds: feeds, Notify: sender, Pipeline: &pipeline.Pipeline{Store: store, Conn: conn, Cache: ca, Feeds: feeds,
 		Runner:   &scan.Runner{Work: s.WorkDir, MaxMemory: s.MaxMemory, Timeout: s.Timeout, NoSandbox: s.NoSandbox},
 		Maven:    &maven.Proxy{Mirrors: s.MavenURLs, User: s.MavenUser, Password: s.MavenPassword, Client: mvn},
-		MaxImage: s.MaxImage, MaxUnpacked: s.MaxUnpacked, Signers: signers, SPDX: s.SPDX,
+		MaxImage: s.MaxImage, MaxUnpacked: s.MaxUnpacked, Signers: signers, SPDX: s.SPDX, Malware: mal,
 		Attest: pipeline.Attestations{Notation: cfg.Sign.AttestNotation, Cosign: cfg.Sign.AttestCosign, Lifetime: time.Duration(cfg.Sign.AttestDays) * 24 * time.Hour},
 		Target: &target.Registry{Host: cfg.RegistryHost, User: s.RegistryUser, Password: s.RegistryPassword, Client: internal.Client, Login: login}}}, nil
+}
+
+// newMalware connects to clamd when malware scanning is on, and fails with a
+// clear message when it cannot. clamd takes a minute or so to load its
+// database after it starts: it is given that long. Off, it is never contacted.
+func newMalware(ctx context.Context, c *config.Malware) (pipeline.Malware, error) {
+	if c == nil {
+		slog.Info("malware scanning is off (OCISYNC_MALWARE_ENABLED)")
+		return pipeline.Malware{}, nil
+	}
+	clamd := &malware.Clamd{Addr: c.Address}
+	deadline := time.Now().Add(3 * time.Minute)
+	for {
+		try, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err := clamd.Ping(try)
+		cancel()
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return pipeline.Malware{}, fmt.Errorf("malware scanning is on, but clamd at %s does not answer: %w. Check OCISYNC_CLAMD_ADDRESS, "+
+				"that clamd listens on TCP (TCPSocket in clamd.conf) and that it has a database, or set OCISYNC_MALWARE_ENABLED=false", c.Address, err)
+		}
+		slog.Warn("waiting for clamd", "address", c.Address, "error", err)
+		select {
+		case <-time.After(5 * time.Second):
+		case <-ctx.Done():
+		}
+	}
+	try, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	d, err := clamd.Version(try)
+	if err != nil {
+		return pipeline.Malware{}, fmt.Errorf("clamd at %s: %w", c.Address, err)
+	}
+	slog.Info("malware scanning is on", "address", c.Address, "engine", d.Engine, "database", d.Version, "published", d.Time,
+		"maxFileMB", c.MaxFile>>20, "maxLayerGB", c.MaxLayer>>30, "concurrency", c.Concurrency)
+	return pipeline.Malware{Scanner: malware.Limit(clamd, c.Concurrency), Address: c.Address, DBMaxAge: c.DBMaxAge, RescanAfter: c.RescanAfter,
+		Limits: malware.Limits{MaxFile: c.MaxFile, MaxLayer: c.MaxLayer, Timeout: c.LayerTimeout}}, nil
 }
 
 // newSigners connects the key services that are configured. Their keys never

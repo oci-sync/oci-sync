@@ -95,10 +95,12 @@ are refused before anything is installed. Values of earlier versions: `ldap` is 
 | NetworkPolicy, one each | what each may talk to: its destinations in `networkPolicy`, DNS, and nothing else. The API and the builder never talk to each other |
 | Service, ServiceAccounts | the API's service; no account token is mounted |
 | Ingress, PodMonitor, PrometheusRule | when enabled |
+| StatefulSet and Service `<release>-clamav` | with `malwareScan.clamav.deploy`: clamd and freshclam, with a volume for the signatures. Only the builder may reach it. See [Malware scanning](../../../README.md#malware-scanning) |
 
-Every pod meets the *restricted* Pod Security standard: it runs as user 65532, never as
-root, with a read-only root filesystem, no capabilities and the runtime's default
-seccomp profile.
+Every pod of OCI Sync meets the *restricted* Pod Security standard: it runs as user
+65532, never as root, with a read-only root filesystem, no capabilities and the runtime's
+default seccomp profile. The ClamAV image does not: it starts as root to own its volume,
+and needs *baseline*.
 
 **Scheduling** is inside the builder: sync rules run on their cron schedule from River's
 periodic jobs, kept in PostgreSQL, and a missed run is caught up once. So there is no

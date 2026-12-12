@@ -45,6 +45,7 @@ type Attestation struct {
 	VexManifest      string
 	VexSignature     string
 	VexBundle        string
+	MalwareOverrides []uuid.UUID
 }
 
 type AuditLog struct {
@@ -132,6 +133,7 @@ type Image struct {
 	AnalyzedAt  *time.Time
 	ScanID      *uuid.UUID
 	UsedAt      time.Time
+	Layers      []string
 }
 
 type ImageCreated struct {
@@ -155,6 +157,60 @@ type LoginFailure struct {
 	Username string
 	RemoteIp string
 	At       time.Time
+}
+
+type MalwareEngine struct {
+	One            bool
+	Address        string
+	Engine         string
+	DbVersion      string
+	DbTime         *time.Time
+	MaxAgeHours    int32
+	CheckedAt      *time.Time
+	Message        string
+	LayersScanned  int64
+	LayersInfected int64
+	LayersFailed   int64
+	Detections     int64
+	SkippedFiles   int64
+	CacheHits      int64
+	ScanSeconds    float64
+}
+
+type MalwareOverride struct {
+	ID            uuid.UUID
+	ProjectID     uuid.UUID
+	Layer         string
+	Path          string
+	Signature     string
+	Image         string
+	Justification string
+	ExpiresOn     time.Time
+	State         string
+	RequestedBy   uuid.UUID
+	Requester     string
+	CreatedAt     time.Time
+	DecidedAt     *time.Time
+}
+
+type MalwareOverrideDecision struct {
+	ID         int64
+	OverrideID uuid.UUID
+	ActorID    uuid.UUID
+	Actor      string
+	Action     string
+	Comment    string
+	Evaluation bool
+	CreatedAt  time.Time
+}
+
+type MalwareScan struct {
+	Layer     string
+	DbVersion string
+	ScannedAt time.Time
+	Infected  bool
+	Complete  bool
+	Result    []byte
 }
 
 type Notification struct {
@@ -197,6 +253,7 @@ type PlatformSetting struct {
 	EmailEnabled       bool
 	WebhooksEnabled    bool
 	BuilderStartedAt   *time.Time
+	MalwareEnabled     bool
 }
 
 type Project struct {
@@ -210,6 +267,7 @@ type Project struct {
 	WindowStart     *int32
 	WindowEnd       *int32
 	Policy          []byte
+	MalwareFailOpen bool
 }
 
 type ProjectGroupMember struct {
@@ -333,13 +391,14 @@ type RiskAssessment struct {
 }
 
 type RiskDecision struct {
-	ID        int64
-	EntryID   uuid.UUID
-	ActorID   uuid.UUID
-	Actor     string
-	Action    string
-	Comment   string
-	CreatedAt time.Time
+	ID         int64
+	EntryID    uuid.UUID
+	ActorID    uuid.UUID
+	Actor      string
+	Action     string
+	Comment    string
+	CreatedAt  time.Time
+	Evaluation bool
 }
 
 type RiskEntry struct {

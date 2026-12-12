@@ -29,17 +29,23 @@ func full() Statement {
 			Source:   Source{Registry: "up", Image: "docker.io/library/nginx", Tag: "1.29", Digest: "sha256:" + strings.Repeat("a", 64)},
 			Policy: Policy{Version: "sha256:" + strings.Repeat("b", 64), Risk: json.RawMessage(`{"maxMonthsHigh":8}`),
 				Trust: Trust{Version: "sha256:" + strings.Repeat("c", 64), Policies: []string{"docker-official"}}},
-			Gates: []Gate{{GateScan, true, "2 platform(s) scanned completely"}, {GateVulns, true, "1 finding, accepted"}, {GateUpstream, true, "docker-official: verified"}},
+			Gates: []Gate{{Gate: GateScan, Passed: true, Reason: "2 platform(s) scanned completely"}, {Gate: GateVulns, Passed: true, Reason: "1 finding, accepted"},
+				{Gate: GateUpstream, Passed: true, Reason: "docker-official: verified"},
+				{Gate: GateMalware, Passed: true, Reason: "812 file(s) scanned; 1 detection(s), each overridden by a risk manager", Engine: "ClamAV 1.4.2", DBVersion: "27500", ScannedFiles: ptr(812), SkippedFiles: ptr(0)}},
 			Evidence: []Evidence{{Platform: "linux/amd64", Digest: "sha256:" + strings.Repeat("d", 64),
-				SBOMs:      []Ref{{"application/vnd.cyclonedx+json", "sha256:" + strings.Repeat("e", 64)}, {"application/spdx+json", "sha256:" + strings.Repeat("f", 64)}},
-				ScanReport: &Ref{"application/vnd.ocisync.scan-report.v1+json", "sha256:" + strings.Repeat("1", 64)}}},
+				SBOMs:         []Ref{{"application/vnd.cyclonedx+json", "sha256:" + strings.Repeat("e", 64)}, {"application/spdx+json", "sha256:" + strings.Repeat("f", 64)}},
+				ScanReport:    &Ref{"application/vnd.ocisync.scan-report.v1+json", "sha256:" + strings.Repeat("1", 64)},
+				MalwareReport: &Ref{"application/vnd.ocisync.malware-report.v1+json", "sha256:" + strings.Repeat("4", 64)}}},
 			Risks: []Risk{{ID: uuid.MustParse("8f1d2a3b-0c4d-4e5f-8a9b-0c1d2e3f4a5b"), CVE: "CVE-2026-1001", Family: "os", Package: "openssl", Version: "3.1.0-r0",
 				Severity: "high", Status: "affected", Components: []string{"pkg:apk/alpine/libssl3@3.1.0-r0"}, Justification: "The service has no TLS listener.",
 				Requester: "olivia", Approvers: []string{"rene"}, Expires: "2027-01-31"},
 				{ID: uuid.MustParse("9f1d2a3b-0c4d-4e5f-8a9b-0c1d2e3f4a5b"), CVE: "CVE-2026-1002", Family: "npm", Package: "lodash", Version: "4.17.0", Severity: "critical", KEV: true,
 					Status: "not_affected", VEXJustification: "vulnerable_code_not_in_execute_path", Components: []string{"pkg:npm/lodash@4.17.0"},
 					Justification: "Only the CLI imports it.", Requester: "olivia", Approvers: []string{"rene", "rita"}, Expires: "2027-01-31"}},
-			VEX:       &Ref{"application/vnd.in-toto+json", "sha256:" + strings.Repeat("3", 64)},
+			VEX: &Ref{"application/vnd.in-toto+json", "sha256:" + strings.Repeat("3", 64)},
+			MalwareOverrides: []MalwareOverride{{ID: uuid.MustParse("af1d2a3b-0c4d-4e5f-8a9b-0c1d2e3f4a5b"), Layer: "sha256:" + strings.Repeat("5", 64),
+				Path: "/usr/share/test/eicar.com", Signature: "Win.Test.EICAR_HDB-1", Justification: "The antivirus test file, on purpose.",
+				Requester: "olivia", Approvers: []string{"rene"}, Expires: "2027-01-31"}},
 			Timestamp: now, ValidUntil: now.Add(30 * day),
 			Supersedes: &Supersedes{Digest: "sha256:" + strings.Repeat("2", 64), Reason: "renewed before it expires"},
 			OCISync:    OCISync{Version: "1.4.0"},
@@ -75,7 +81,8 @@ func TestSchema(t *testing.T) {
 	s := schema(t)
 	minimal := full()
 	minimal.Predicate.Evidence, minimal.Predicate.Risks, minimal.Predicate.Supersedes, minimal.Predicate.Policy.Trust.Policies, minimal.Predicate.VEX = nil, nil, nil, nil, nil
-	minimal.Predicate.Gates = []Gate{{GateVulns, false, "1 finding without a valid accepted risk"}}
+	minimal.Predicate.MalwareOverrides = nil
+	minimal.Predicate.Gates = []Gate{{Gate: GateVulns, Passed: false, Reason: "1 finding without a valid accepted risk"}}
 	minimal.Predicate.Admitted = false
 	for name, st := range map[string]Statement{"full": full(), "minimal": minimal} {
 		raw, err := Marshal(st)
@@ -100,6 +107,8 @@ func TestSchema(t *testing.T) {
 		"affected with a code":        {`"status":"affected",`, `"status":"affected","vexJustification":"component_not_present",`},
 		"an unknown status":           {`"status":"affected"`, `"status":"accepted"`},
 		"no packages":                 {`"components":["pkg:npm/lodash@4.17.0"]`, `"components":[]`},
+		"an override with no layer":   {`"layer":"sha256:5555`, `"layer":"5555`},
+		"an unknown gate":             {`"gate":"malware"`, `"gate":"antivirus"`},
 	} {
 		raw := bytes.Replace(good, []byte(change[0]), []byte(change[1]), 1)
 		if bytes.Equal(raw, good) {
@@ -125,6 +134,7 @@ func TestMarshalRefuses(t *testing.T) {
 		"not_affected, no code": func(s *Statement) { s.Predicate.Risks[1].VEXJustification = "" },
 		"affected with a code":  func(s *Statement) { s.Predicate.Risks[0].VEXJustification = "component_not_present" },
 		"a risk without purl":   func(s *Statement) { s.Predicate.Risks[0].Components = nil },
+		"an override, unproved": func(s *Statement) { s.Predicate.MalwareOverrides[0].Approvers = nil },
 	} {
 		s := full()
 		edit(&s)
@@ -193,3 +203,5 @@ func TestDue(t *testing.T) {
 		}
 	}
 }
+
+func ptr[T any](v T) *T { return &v }

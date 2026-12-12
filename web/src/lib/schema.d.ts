@@ -725,6 +725,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{projectId}/malware-overrides": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description The project's overrides of malware detections, newest first. */
+        get: operations["listMalwareOverrides"];
+        put?: never;
+        /** @description Asks a risk manager to let one detection through, as a false positive. It covers that file of that layer, flagged by that signature, in this project, until it expires. Who asks cannot decide. */
+        post: operations["requestMalwareOverride"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{projectId}/malware-overrides/{overrideId}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                overrideId: components["parameters"]["OverrideId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description By the requester or a project owner, while it is pending. */
+        post: operations["withdrawMalwareOverride"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{projectId}/malware-overrides/{overrideId}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                overrideId: components["parameters"]["OverrideId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description A risk manager other than the requester validates or rejects it. Rejecting a validated override revokes it, and what it let through is attested again. */
+        post: operations["decideMalwareOverride"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{projectId}/risk-register.csv": {
         parameters: {
             query?: never;
@@ -1183,6 +1243,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/platform/malware": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The malware scanner as the builder last saw it. Malware scanning is switched in the builder's configuration, OCISYNC_MALWARE_ENABLED. */
+        get: operations["getMalwareEngine"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/platform/signing/backfill": {
         parameters: {
             query?: never;
@@ -1585,6 +1662,8 @@ export interface components {
         };
         ProjectSettings: {
             ownersOnlyRules: boolean;
+            /** @description When something could not be scanned for malware: false fails the gate (fail closed), true lets it through with a warning (fail open). A detection blocks either way. */
+            malwareFailOpen: boolean;
             pullWindow?: components["schemas"]["PullWindow"];
             platformPullWindow: components["schemas"]["PullWindow"];
             displayName: string;
@@ -1596,6 +1675,8 @@ export interface components {
         UpdateProjectSettings: {
             /** @description Only owners may edit sync rules */
             ownersOnlyRules: boolean;
+            /** @description Left out */
+            malwareFailOpen?: boolean;
             pullWindow?: components["schemas"]["PullWindow"];
             displayName: string;
             description: string;
@@ -2025,6 +2106,7 @@ export interface components {
             unsigned: components["schemas"]["UnsignedPush"][];
             /** Format: date-time */
             scannedAt?: string;
+            malware?: components["schemas"]["MalwareResult"];
         };
         Feed: {
             name: string;
@@ -2190,6 +2272,108 @@ export interface components {
             entry: components["schemas"]["RiskEntry"];
             assessments: components["schemas"]["AssessmentVersion"][];
             decisions: components["schemas"]["RiskDecision"][];
+        };
+        /** @description What the malware scan found in each layer, with the newest result of each. Absent while malware scanning is off. */
+        MalwareResult: {
+            engine: string;
+            dbVersion: string;
+            scannedFiles: number;
+            skippedFiles: number;
+            detections: number;
+            /** @description Why a layer was not scanned completely */
+            problems: string[];
+            layers: components["schemas"]["MalwareLayer"][];
+        };
+        MalwareLayer: {
+            digest: string;
+            /** @description False when the layer was never scanned */
+            scanned: boolean;
+            dbVersion?: string;
+            engine?: string;
+            /** Format: date-time */
+            scannedAt?: string;
+            files: number;
+            /** @description Why the scan of the layer did not finish */
+            error?: string;
+            skipped: components["schemas"]["MalwareSkip"][];
+            /** @description Skipped files beyond those listed */
+            moreSkipped: number;
+            detections: components["schemas"]["MalwareDetection"][];
+            moreDetections: number;
+        };
+        MalwareSkip: {
+            /** @description Empty for the rest of the layer */
+            path: string;
+            reason: string;
+        };
+        MalwareDetection: {
+            path: string;
+            signature: string;
+            override?: components["schemas"]["MalwareOverride"];
+        };
+        MalwareOverride: {
+            /** Format: uuid */
+            id: string;
+            layer: string;
+            path: string;
+            signature: string;
+            /** @description Where it was seen */
+            image: string;
+            justification: string;
+            /** Format: date */
+            expiresOn: string;
+            /** @enum {string} */
+            state: "pending" | "validated" | "rejected" | "withdrawn" | "expired";
+            requester: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            decidedAt?: string;
+            validators: string[];
+        };
+        RequestMalwareOverride: {
+            /**
+             * Format: uuid
+             * @description The platform image it was found in
+             */
+            imageId: string;
+            layer: string;
+            path: string;
+            signature: string;
+            /** @description Why it is a false positive */
+            justification: string;
+            /**
+             * Format: date
+             * @description At most as far ahead as a High residual risk may be accepted: 8 months unless the policy says otherwise
+             */
+            expiresOn: string;
+        };
+        DecideOverrideRequest: {
+            /** @enum {string} */
+            action: "validate" | "reject";
+            comment: string;
+        };
+        MalwareEngine: {
+            /** @description OCISYNC_MALWARE_ENABLED of the builder */
+            enabled: boolean;
+            /** @description Where clamd is: OCISYNC_CLAMD_ADDRESS */
+            address: string;
+            engine: string;
+            /** @description The version of the daily database */
+            dbVersion: string;
+            /**
+             * Format: date-time
+             * @description When it was published
+             */
+            dbTime?: string;
+            /** @description OCISYNC_MALWARE_DB_MAX_AGE */
+            maxAgeHours: number;
+            /** @description Older than that */
+            stale: boolean;
+            /** Format: date-time */
+            checkedAt?: string;
+            /** @description Why the last check failed */
+            message: string;
         };
         DecideRequest: {
             /** @enum {string} */
@@ -2377,6 +2561,8 @@ export interface components {
             oidc: boolean;
             /** @description Not available yet */
             dependencyTrack: boolean;
+            /** @description OCISYNC_MALWARE_ENABLED of the builder */
+            malwareScan: boolean;
             /**
              * Format: date-time
              * @description When the builder last started and reported its switches. Absent before it ever did.
@@ -2632,6 +2818,7 @@ export interface components {
     parameters: {
         ProjectId: string;
         RiskId: string;
+        OverrideId: string;
         ImageId: string;
         RuleId: string;
         RegistryId: string;
@@ -3778,6 +3965,104 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listMalwareOverrides: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Overrides */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MalwareOverride"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    requestMalwareOverride: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequestMalwareOverride"];
+            };
+        };
+        responses: {
+            /** @description Pending validation */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MalwareOverride"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    withdrawMalwareOverride: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                overrideId: components["parameters"]["OverrideId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Withdrawn */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    decideMalwareOverride: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                overrideId: components["parameters"]["OverrideId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideOverrideRequest"];
+            };
+        };
+        responses: {
+            /** @description Recorded */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     exportRegisterCSV: {
         parameters: {
             query?: never;
@@ -4617,6 +4902,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Signing"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getMalwareEngine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Engine */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MalwareEngine"];
                 };
             };
             default: components["responses"]["Error"];

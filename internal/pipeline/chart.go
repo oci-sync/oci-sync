@@ -126,6 +126,12 @@ func (p *Pipeline) chart(ctx context.Context, s source, r gen.Rule, item gen.Syn
 	if err != nil {
 		return Outcome{}, err
 	}
+	// The gate before the tag decides on what this finds.
+	if p.malwareOn() {
+		if err := p.scanChart(ctx, row, a.tgz, info.Name+"-"+info.Version+".tgz"); err != nil {
+			return Outcome{}, err
+		}
+	}
 	plan.addImage(row)
 	return p.publish(ctx, plan, func(ctx context.Context, repo *target.Repo) error {
 		for dig, b := range a.blobs {
@@ -152,6 +158,17 @@ func (p *Pipeline) chartCurrent(ctx context.Context, plan *plan, tag string) (bo
 	}
 	plan.entries = []entry{{ocispec.Descriptor{MediaType: rows[i].MediaType, Digest: digest.Digest(rows[i].Digest), Size: rows[i].Size}, nil, tag}}
 	ok, err := p.current(ctx, plan)
+	if ok && err == nil && p.malwareOn() {
+		// Charts are not scanned again while they are current: unless their
+		// malware result is not.
+		row, err := p.Store.UpsertImage(ctx, gen.UpsertImageParams{RegistryID: plan.reg.ID, Repository: plan.item.Repository, Digest: rows[i].Digest, Platform: "chart", Size: rows[i].Size})
+		if err != nil {
+			return false, err
+		}
+		if ok, err = p.malwareCurrent(ctx, row.Layers); err != nil {
+			return false, err
+		}
+	}
 	plan.repackaged = rows[i].Repackaged
 	if !ok {
 		plan.entries, plan.repackaged = nil, false

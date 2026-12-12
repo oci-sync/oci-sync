@@ -104,6 +104,11 @@ installed, rather than at the pods' start. */ -}}
 {{- if and $service (not $s.enabled) }}
 {{- fail "signing has a key service, but signing.enabled is false: switch it on, or remove the key service" }}
 {{- end }}
+{{- $m := $v.malwareScan }}
+{{- if and $m.enabled (not (or $m.clamav.deploy $m.clamav.address)) }}{{ fail "malwareScan.enabled needs malwareScan.clamav.deploy or malwareScan.clamav.address" }}{{ end }}
+{{- if and $m.clamav.deploy $m.clamav.address }}{{ fail "malwareScan.clamav: deploy one, or give the address of yours, not both" }}{{ end }}
+{{- if and (not $m.enabled) (or $m.clamav.deploy $m.clamav.address) }}{{ fail "malwareScan.clamav is set, but malwareScan.enabled is false" }}{{ end }}
+{{- if and $m.clamav.deploy (lt (int $m.clamav.streamMaxLengthMB) (int $m.maxFileMB)) }}{{ fail "malwareScan.clamav.streamMaxLengthMB must be at least malwareScan.maxFileMB: clamd would refuse what the builder sends" }}{{ end }}
 {{- $l := $v.auth.ldap }}
 {{- if and $l.enabled (not $l.url) }}{{ fail "auth.ldap.enabled needs auth.ldap.url" }}{{ end }}
 {{- if and $l.url (not $l.enabled) }}{{ fail "auth.ldap.url is set, but auth.ldap.enabled is false" }}{{ end }}
@@ -137,4 +142,11 @@ installed, rather than at the pods' start. */ -}}
     - {protocol: UDP, port: 53}
     - {protocol: TCP, port: 53}
 {{- end }}
+{{- end -}}
+
+{{- /* Where the builder finds clamd. */ -}}
+{{- define "oci-sync.clamd" -}}
+{{- with .Values.malwareScan.clamav -}}
+{{- if .deploy }}{{ include "oci-sync.name" $ }}-clamav:3310{{ else }}{{ .address }}{{ end -}}
+{{- end -}}
 {{- end -}}

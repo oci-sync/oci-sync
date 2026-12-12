@@ -1,0 +1,85 @@
+{{- if .Values.malwareScan.clamav.deploy }}
+{{- $ctx := dict "root" . "component" "clamav" -}}
+{{- $name := printf "%s-clamav" (include "oci-sync.name" .) -}}
+{{- $c := .Values.malwareScan.clamav -}}
+# clamd and freshclam, for malwareScan. ClamAV is GPL: it runs here as a service of
+# its own, and OCI Sync only talks to it over TCP.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "oci-sync.labels" $ctx | nindent 4 }}
+spec:
+  selector: {{- include "oci-sync.selector" $ctx | nindent 4 }}
+  ports:
+    - {name: clamd, port: 3310, targetPort: clamd}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels: {{- include "oci-sync.labels" $ctx | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: {{ $name }}
+  selector:
+    matchLabels: {{- include "oci-sync.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "oci-sync.labels" $ctx | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # The image starts as root to own its database, then clamd and freshclam
+      # run as the user clamav. It needs the "baseline" Pod Security Standard.
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: clamav
+          image: {{ $c.image }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL], add: [CHOWN, SETUID, SETGID, DAC_OVERRIDE, FOWNER]}
+          env:
+            - {name: CLAMD_CONF_StreamMaxLength, value: "{{ int $c.streamMaxLengthMB }}M"}
+            - {name: CLAMD_CONF_MaxFileSize, value: "{{ int $c.streamMaxLengthMB }}M"}
+            - {name: CLAMD_CONF_MaxThreads, value: {{ int $c.threads | quote }}}
+            - {name: FRESHCLAM_CHECKS, value: {{ int $c.checksPerDay | quote }}}
+            {{- if $c.privateMirror }}
+            - {name: FRESHCLAM_CONF_PrivateMirror, value: {{ $c.privateMirror | quote }}}
+            {{- else if .Values.proxy.url }}
+            {{- $u := urlParse .Values.proxy.url }}
+            {{- $hp := splitList ":" $u.host }}
+            - {name: FRESHCLAM_CONF_HTTPProxyServer, value: {{ first $hp | quote }}}
+            - {name: FRESHCLAM_CONF_HTTPProxyPort, value: {{ (ge (len $hp) 2) | ternary (last $hp) "3128" | quote }}}
+            {{- end }}
+          ports:
+            - {name: clamd, containerPort: 3310}
+          # The first start downloads the database: give it time.
+          startupProbe: {exec: {command: [clamdcheck.sh]}, periodSeconds: 10, failureThreshold: 60}
+          readinessProbe: {exec: {command: [clamdcheck.sh]}, periodSeconds: 30, timeoutSeconds: 10}
+          livenessProbe: {tcpSocket: {port: clamd}, periodSeconds: 30}
+          resources: {{- toYaml $c.resources | nindent 12 }}
+          volumeMounts:
+            - {name: db, mountPath: /var/lib/clamav}
+      {{- with $c.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: db
+        labels: {{- include "oci-sync.labels" $ctx | nindent 10 }}
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with $c.persistence.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ $c.persistence.size }}}}
+{{- end }}

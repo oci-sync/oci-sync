@@ -117,7 +117,7 @@ SELECT * FROM projects ORDER BY slug;
 -- name: ListProjectsByIDs :many
 SELECT * FROM projects WHERE id = ANY(sqlc.arg(ids)::uuid[]) ORDER BY slug;
 -- name: UpdateProject :one
-UPDATE projects SET display_name = $2, description = $3, owners_only_rules = $4, window_start = $5, window_end = $6
+UPDATE projects SET display_name = $2, description = $3, owners_only_rules = $4, window_start = $5, window_end = $6, malware_fail_open = $7
 WHERE id = $1 RETURNING *;
 -- name: SetProjectArchived :one
 UPDATE projects SET archived_at = CASE WHEN sqlc.arg(archived)::boolean THEN coalesce(archived_at, now()) END

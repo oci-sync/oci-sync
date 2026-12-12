@@ -8,6 +8,7 @@ import { AssessMany } from '@/components/app/assess-many'
 import { AssessmentForm, Matrix } from '@/components/app/assessment'
 import { Confirm, Kev, Load, Page, Pager, Severity, Status, usePage, When } from '@/components/app/common'
 import { BulkDecision, DecisionDialog } from '@/components/app/decision'
+import { MalwareOverrides } from '@/components/app/malware'
 import { Pick, PickAll, useSelection } from '@/components/app/select'
 import { Button } from '@/components/ui/button'
 import { Input, Select } from '@/components/ui/form'
@@ -24,7 +25,8 @@ const usePipeline = (pid: string) => useQuery({ queryKey: ['p', pid, 'pipeline']
 export function Risks() {
   const { pid, project } = useProject()
   const [params, set] = useSearchParams()
-  const tab = params.get('tab') === 'whitelist' ? 'whitelist' : 'inbox'
+  const tab = ['whitelist', 'malware'].includes(params.get('tab') ?? '') ? params.get('tab')! : 'inbox'
+  const status = useQuery({ queryKey: ['system', 'status'], queryFn: () => call(api.GET('/system/status')) })
   const list = useQuery({ queryKey: ['p', pid, 'risks'], queryFn: () => call(api.GET('/projects/{projectId}/risks', { params: { path: { projectId: pid } } })) })
   const c = list.data?.counters
   return (
@@ -35,9 +37,10 @@ export function Risks() {
       <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">{([['Pending validation', c?.pending], ['Validated', c?.validated], ['Expiring within 30 days', c?.expiring], ['Expired or rejected', c?.expiredOrRejected]] as const).map(([k, v]) =>
         <div key={k} className="flex flex-col-reverse rounded-xl border bg-card px-4 py-3 shadow-card"><dt className="text-sm text-muted">{k}</dt><dd className="text-2xl font-semibold">{v ?? '–'}</dd></div>)}</dl>
       <Tabs value={tab} onValueChange={(t) => set({ tab: t })}>
-        <TabList label="Risk whitelist"><Tab value="inbox">New risks</Tab><Tab value="whitelist">Whitelist</Tab></TabList>
+        <TabList label="Risk whitelist"><Tab value="inbox">New risks</Tab><Tab value="whitelist">Whitelist</Tab>{status.data?.malwareScan && <Tab value="malware">Malware overrides</Tab>}</TabList>
         <TabPanel value="inbox"><RiskInbox /></TabPanel>
         <TabPanel value="whitelist"><Card><Load q={list}>{(d) => <Whitelist entries={d.entries} start={params.get('status') ?? ''} />}</Load></Card></TabPanel>
+        <TabPanel value="malware"><Card><MalwareOverrides /></Card></TabPanel>
       </Tabs>
     </Page>
   )

@@ -126,18 +126,36 @@ func (e AuditEntryScope) Valid() bool {
 	}
 }
 
+// Defines values for DecideOverrideRequestAction.
+const (
+	DecideOverrideRequestActionReject   DecideOverrideRequestAction = "reject"
+	DecideOverrideRequestActionValidate DecideOverrideRequestAction = "validate"
+)
+
+// Valid indicates whether the value is a known member of the DecideOverrideRequestAction enum.
+func (e DecideOverrideRequestAction) Valid() bool {
+	switch e {
+	case DecideOverrideRequestActionReject:
+		return true
+	case DecideOverrideRequestActionValidate:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DecideRequestAction.
 const (
-	Reject   DecideRequestAction = "reject"
-	Validate DecideRequestAction = "validate"
+	DecideRequestActionReject   DecideRequestAction = "reject"
+	DecideRequestActionValidate DecideRequestAction = "validate"
 )
 
 // Valid indicates whether the value is a known member of the DecideRequestAction enum.
 func (e DecideRequestAction) Valid() bool {
 	switch e {
-	case Reject:
+	case DecideRequestActionReject:
 		return true
-	case Validate:
+	case DecideRequestActionValidate:
 		return true
 	default:
 		return false
@@ -324,6 +342,33 @@ func (e ItemStatus) Valid() bool {
 	case ItemStatusUnsupported:
 		return true
 	case ItemStatusUntrusted:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MalwareOverrideState.
+const (
+	MalwareOverrideStateExpired   MalwareOverrideState = "expired"
+	MalwareOverrideStatePending   MalwareOverrideState = "pending"
+	MalwareOverrideStateRejected  MalwareOverrideState = "rejected"
+	MalwareOverrideStateValidated MalwareOverrideState = "validated"
+	MalwareOverrideStateWithdrawn MalwareOverrideState = "withdrawn"
+)
+
+// Valid indicates whether the value is a known member of the MalwareOverrideState enum.
+func (e MalwareOverrideState) Valid() bool {
+	switch e {
+	case MalwareOverrideStateExpired:
+		return true
+	case MalwareOverrideStatePending:
+		return true
+	case MalwareOverrideStateRejected:
+		return true
+	case MalwareOverrideStateValidated:
+		return true
+	case MalwareOverrideStateWithdrawn:
 		return true
 	default:
 		return false
@@ -1205,6 +1250,15 @@ type Dashboard struct {
 	Upcoming  []UpcomingRun `json:"upcoming"`
 }
 
+// DecideOverrideRequest defines model for DecideOverrideRequest.
+type DecideOverrideRequest struct {
+	Action  DecideOverrideRequestAction `json:"action"`
+	Comment string                      `json:"comment"`
+}
+
+// DecideOverrideRequestAction defines model for DecideOverrideRequest.Action.
+type DecideOverrideRequestAction string
+
 // DecideRequest defines model for DecideRequest.
 type DecideRequest struct {
 	Action     DecideRequestAction `json:"action"`
@@ -1361,6 +1415,9 @@ type ImageDetail struct {
 	Findings []Finding          `json:"findings"`
 	Id       openapi_types.UUID `json:"id"`
 
+	// Malware What the malware scan found in each layer, with the newest result of each. Absent while malware scanning is off.
+	Malware *MalwareResult `json:"malware,omitempty"`
+
 	// Misconfigurations Charts only. They never block.
 	Misconfigurations []Misconfiguration `json:"misconfigurations"`
 	Platform          string             `json:"platform"`
@@ -1433,6 +1490,101 @@ type ItemStatus string
 type LoginRequest struct {
 	Password string `json:"password"`
 	Username string `json:"username"`
+}
+
+// MalwareDetection defines model for MalwareDetection.
+type MalwareDetection struct {
+	Override  *MalwareOverride `json:"override,omitempty"`
+	Path      string           `json:"path"`
+	Signature string           `json:"signature"`
+}
+
+// MalwareEngine defines model for MalwareEngine.
+type MalwareEngine struct {
+	// Address Where clamd is: OCISYNC_CLAMD_ADDRESS
+	Address   string     `json:"address"`
+	CheckedAt *time.Time `json:"checkedAt,omitempty"`
+
+	// DbTime When it was published
+	DbTime *time.Time `json:"dbTime,omitempty"`
+
+	// DbVersion The version of the daily database
+	DbVersion string `json:"dbVersion"`
+
+	// Enabled OCISYNC_MALWARE_ENABLED of the builder
+	Enabled bool   `json:"enabled"`
+	Engine  string `json:"engine"`
+
+	// MaxAgeHours OCISYNC_MALWARE_DB_MAX_AGE
+	MaxAgeHours int `json:"maxAgeHours"`
+
+	// Message Why the last check failed
+	Message string `json:"message"`
+
+	// Stale Older than that
+	Stale bool `json:"stale"`
+}
+
+// MalwareLayer defines model for MalwareLayer.
+type MalwareLayer struct {
+	DbVersion  *string            `json:"dbVersion,omitempty"`
+	Detections []MalwareDetection `json:"detections"`
+	Digest     string             `json:"digest"`
+	Engine     *string            `json:"engine,omitempty"`
+
+	// Error Why the scan of the layer did not finish
+	Error          *string `json:"error,omitempty"`
+	Files          int     `json:"files"`
+	MoreDetections int     `json:"moreDetections"`
+
+	// MoreSkipped Skipped files beyond those listed
+	MoreSkipped int `json:"moreSkipped"`
+
+	// Scanned False when the layer was never scanned
+	Scanned   bool          `json:"scanned"`
+	ScannedAt *time.Time    `json:"scannedAt,omitempty"`
+	Skipped   []MalwareSkip `json:"skipped"`
+}
+
+// MalwareOverride defines model for MalwareOverride.
+type MalwareOverride struct {
+	CreatedAt time.Time          `json:"createdAt"`
+	DecidedAt *time.Time         `json:"decidedAt,omitempty"`
+	ExpiresOn openapi_types.Date `json:"expiresOn"`
+	Id        openapi_types.UUID `json:"id"`
+
+	// Image Where it was seen
+	Image         string               `json:"image"`
+	Justification string               `json:"justification"`
+	Layer         string               `json:"layer"`
+	Path          string               `json:"path"`
+	Requester     string               `json:"requester"`
+	Signature     string               `json:"signature"`
+	State         MalwareOverrideState `json:"state"`
+	Validators    []string             `json:"validators"`
+}
+
+// MalwareOverrideState defines model for MalwareOverride.State.
+type MalwareOverrideState string
+
+// MalwareResult What the malware scan found in each layer, with the newest result of each. Absent while malware scanning is off.
+type MalwareResult struct {
+	DbVersion  string         `json:"dbVersion"`
+	Detections int            `json:"detections"`
+	Engine     string         `json:"engine"`
+	Layers     []MalwareLayer `json:"layers"`
+
+	// Problems Why a layer was not scanned completely
+	Problems     []string `json:"problems"`
+	ScannedFiles int      `json:"scannedFiles"`
+	SkippedFiles int      `json:"skippedFiles"`
+}
+
+// MalwareSkip defines model for MalwareSkip.
+type MalwareSkip struct {
+	// Path Empty for the rest of the layer
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
 }
 
 // Me defines model for Me.
@@ -1630,8 +1782,11 @@ type ProjectSettings struct {
 	Description string `json:"description"`
 
 	// Destination Fixed when the project is created
-	Destination     string   `json:"destination"`
-	DisplayName     string   `json:"displayName"`
+	Destination string `json:"destination"`
+	DisplayName string `json:"displayName"`
+
+	// MalwareFailOpen When something could not be scanned for malware: false fails the gate (fail closed), true lets it through with a warning (fail open). A detection blocks either way.
+	MalwareFailOpen bool     `json:"malwareFailOpen"`
 	Owners          []string `json:"owners"`
 	OwnersOnlyRules bool     `json:"ownersOnlyRules"`
 
@@ -1798,6 +1953,21 @@ type RegistryTestStepStatus string
 
 // RegistryType defines model for RegistryType.
 type RegistryType string
+
+// RequestMalwareOverride defines model for RequestMalwareOverride.
+type RequestMalwareOverride struct {
+	// ExpiresOn At most as far ahead as a High residual risk may be accepted: 8 months unless the policy says otherwise
+	ExpiresOn openapi_types.Date `json:"expiresOn"`
+
+	// ImageId The platform image it was found in
+	ImageId openapi_types.UUID `json:"imageId"`
+
+	// Justification Why it is a false positive
+	Justification string `json:"justification"`
+	Layer         string `json:"layer"`
+	Path          string `json:"path"`
+	Signature     string `json:"signature"`
+}
 
 // RiskDecision defines model for RiskDecision.
 type RiskDecision struct {
@@ -2127,6 +2297,9 @@ type SystemStatus struct {
 	// Ldap OCISYNC_LDAP_ENABLED. Off
 	Ldap bool `json:"ldap"`
 
+	// MalwareScan OCISYNC_MALWARE_ENABLED of the builder
+	MalwareScan bool `json:"malwareScan"`
+
 	// Oidc Not available yet
 	Oidc bool `json:"oidc"`
 
@@ -2262,6 +2435,9 @@ type UpdateProjectSettings struct {
 	Description string `json:"description"`
 	DisplayName string `json:"displayName"`
 
+	// MalwareFailOpen Left out
+	MalwareFailOpen *bool `json:"malwareFailOpen,omitempty"`
+
 	// OwnersOnlyRules Only owners may edit sync rules
 	OwnersOnlyRules bool `json:"ownersOnlyRules"`
 
@@ -2298,6 +2474,9 @@ type Group = string
 
 // ImageId defines model for ImageId.
 type ImageId = openapi_types.UUID
+
+// OverrideId defines model for OverrideId.
+type OverrideId = openapi_types.UUID
 
 // ProjectId defines model for ProjectId.
 type ProjectId = openapi_types.UUID
@@ -2438,6 +2617,12 @@ type UpdateFeedJSONRequestBody = UpdateFeedRequest
 // PutGroupMemberJSONRequestBody defines body for PutGroupMember for application/json ContentType.
 type PutGroupMemberJSONRequestBody = MemberRoleRequest
 
+// RequestMalwareOverrideJSONRequestBody defines body for RequestMalwareOverride for application/json ContentType.
+type RequestMalwareOverrideJSONRequestBody = RequestMalwareOverride
+
+// DecideMalwareOverrideJSONRequestBody defines body for DecideMalwareOverride for application/json ContentType.
+type DecideMalwareOverrideJSONRequestBody = DecideOverrideRequest
+
 // PutMemberJSONRequestBody defines body for PutMember for application/json ContentType.
 type PutMemberJSONRequestBody = MemberRoleRequest
 
@@ -2524,6 +2709,9 @@ type ServerInterface interface {
 
 	// (PUT /platform/group-roles/{role}/{group})
 	GrantPlatformGroupRole(w http.ResponseWriter, r *http.Request, role PlatformRole, group Group)
+
+	// (GET /platform/malware)
+	GetMalwareEngine(w http.ResponseWriter, r *http.Request)
 
 	// (GET /platform/policy)
 	GetPlatformPolicy(w http.ResponseWriter, r *http.Request)
@@ -2673,6 +2861,18 @@ type ServerInterface interface {
 
 	// (GET /projects/{projectId}/images/{imageId}/sbom/{format})
 	GetSBOM(w http.ResponseWriter, r *http.Request, projectId ProjectId, imageId ImageId, format string)
+
+	// (GET /projects/{projectId}/malware-overrides)
+	ListMalwareOverrides(w http.ResponseWriter, r *http.Request, projectId ProjectId)
+
+	// (POST /projects/{projectId}/malware-overrides)
+	RequestMalwareOverride(w http.ResponseWriter, r *http.Request, projectId ProjectId)
+
+	// (POST /projects/{projectId}/malware-overrides/{overrideId}/decision)
+	DecideMalwareOverride(w http.ResponseWriter, r *http.Request, projectId ProjectId, overrideId OverrideId)
+
+	// (POST /projects/{projectId}/malware-overrides/{overrideId}/withdraw)
+	WithdrawMalwareOverride(w http.ResponseWriter, r *http.Request, projectId ProjectId, overrideId OverrideId)
 
 	// (GET /projects/{projectId}/members)
 	ListMembers(w http.ResponseWriter, r *http.Request, projectId ProjectId)
@@ -2893,6 +3093,11 @@ func (_ Unimplemented) RevokePlatformGroupRole(w http.ResponseWriter, r *http.Re
 
 // (PUT /platform/group-roles/{role}/{group})
 func (_ Unimplemented) GrantPlatformGroupRole(w http.ResponseWriter, r *http.Request, role PlatformRole, group Group) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /platform/malware)
+func (_ Unimplemented) GetMalwareEngine(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3140,6 +3345,26 @@ func (_ Unimplemented) GetImage(w http.ResponseWriter, r *http.Request, projectI
 
 // (GET /projects/{projectId}/images/{imageId}/sbom/{format})
 func (_ Unimplemented) GetSBOM(w http.ResponseWriter, r *http.Request, projectId ProjectId, imageId ImageId, format string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /projects/{projectId}/malware-overrides)
+func (_ Unimplemented) ListMalwareOverrides(w http.ResponseWriter, r *http.Request, projectId ProjectId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /projects/{projectId}/malware-overrides)
+func (_ Unimplemented) RequestMalwareOverride(w http.ResponseWriter, r *http.Request, projectId ProjectId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /projects/{projectId}/malware-overrides/{overrideId}/decision)
+func (_ Unimplemented) DecideMalwareOverride(w http.ResponseWriter, r *http.Request, projectId ProjectId, overrideId OverrideId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /projects/{projectId}/malware-overrides/{overrideId}/withdraw)
+func (_ Unimplemented) WithdrawMalwareOverride(w http.ResponseWriter, r *http.Request, projectId ProjectId, overrideId OverrideId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3863,6 +4088,20 @@ func (siw *ServerInterfaceWrapper) GrantPlatformGroupRole(w http.ResponseWriter,
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GrantPlatformGroupRole(w, r, role, group)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMalwareEngine operation middleware
+func (siw *ServerInterfaceWrapper) GetMalwareEngine(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMalwareEngine(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4939,6 +5178,128 @@ func (siw *ServerInterfaceWrapper) GetSBOM(w http.ResponseWriter, r *http.Reques
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetSBOM(w, r, projectId, imageId, format)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListMalwareOverrides operation middleware
+func (siw *ServerInterfaceWrapper) ListMalwareOverrides(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectId" -------------
+	var projectId ProjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectId", chi.URLParam(r, "projectId"), &projectId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMalwareOverrides(w, r, projectId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RequestMalwareOverride operation middleware
+func (siw *ServerInterfaceWrapper) RequestMalwareOverride(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectId" -------------
+	var projectId ProjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectId", chi.URLParam(r, "projectId"), &projectId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RequestMalwareOverride(w, r, projectId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DecideMalwareOverride operation middleware
+func (siw *ServerInterfaceWrapper) DecideMalwareOverride(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectId" -------------
+	var projectId ProjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectId", chi.URLParam(r, "projectId"), &projectId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "overrideId" -------------
+	var overrideId OverrideId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "overrideId", chi.URLParam(r, "overrideId"), &overrideId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "overrideId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DecideMalwareOverride(w, r, projectId, overrideId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WithdrawMalwareOverride operation middleware
+func (siw *ServerInterfaceWrapper) WithdrawMalwareOverride(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectId" -------------
+	var projectId ProjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectId", chi.URLParam(r, "projectId"), &projectId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "overrideId" -------------
+	var overrideId OverrideId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "overrideId", chi.URLParam(r, "overrideId"), &overrideId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "overrideId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WithdrawMalwareOverride(w, r, projectId, overrideId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6660,6 +7021,18 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/projects/{projectId}/risks/{riskId}/decision", wrapper.DecideRisk)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/projects/{projectId}/malware-overrides", wrapper.ListMalwareOverrides)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/projects/{projectId}/malware-overrides", wrapper.RequestMalwareOverride)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/projects/{projectId}/malware-overrides/{overrideId}/withdraw", wrapper.WithdrawMalwareOverride)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/projects/{projectId}/malware-overrides/{overrideId}/decision", wrapper.DecideMalwareOverride)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/projects/{projectId}/risk-register.csv", wrapper.ExportRegisterCSV)
 	})
 	r.Group(func(r chi.Router) {
@@ -6769,6 +7142,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/platform/signing", wrapper.SetSigning)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/platform/malware", wrapper.GetMalwareEngine)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/platform/signing/backfill", wrapper.GetSigningBackfill)
@@ -7499,6 +7875,44 @@ type GrantPlatformGroupRoledefaultJSONResponse struct {
 }
 
 func (response GrantPlatformGroupRoledefaultJSONResponse) VisitGrantPlatformGroupRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMalwareEngineRequestObject struct {
+}
+
+type GetMalwareEngineResponseObject interface {
+	VisitGetMalwareEngineResponse(w http.ResponseWriter) error
+}
+
+type GetMalwareEngine200JSONResponse MalwareEngine
+
+func (response GetMalwareEngine200JSONResponse) VisitGetMalwareEngineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMalwareEnginedefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetMalwareEnginedefaultJSONResponse) VisitGetMalwareEngineResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -9356,6 +9770,154 @@ func (response GetSBOMdefaultJSONResponse) VisitGetSBOMResponse(w http.ResponseW
 	return err
 }
 
+type ListMalwareOverridesRequestObject struct {
+	ProjectId ProjectId `json:"projectId"`
+}
+
+type ListMalwareOverridesResponseObject interface {
+	VisitListMalwareOverridesResponse(w http.ResponseWriter) error
+}
+
+type ListMalwareOverrides200JSONResponse []MalwareOverride
+
+func (response ListMalwareOverrides200JSONResponse) VisitListMalwareOverridesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMalwareOverridesdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ListMalwareOverridesdefaultJSONResponse) VisitListMalwareOverridesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RequestMalwareOverrideRequestObject struct {
+	ProjectId ProjectId `json:"projectId"`
+	Body      *RequestMalwareOverrideJSONRequestBody
+}
+
+type RequestMalwareOverrideResponseObject interface {
+	VisitRequestMalwareOverrideResponse(w http.ResponseWriter) error
+}
+
+type RequestMalwareOverride201JSONResponse MalwareOverride
+
+func (response RequestMalwareOverride201JSONResponse) VisitRequestMalwareOverrideResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RequestMalwareOverridedefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response RequestMalwareOverridedefaultJSONResponse) VisitRequestMalwareOverrideResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DecideMalwareOverrideRequestObject struct {
+	ProjectId  ProjectId  `json:"projectId"`
+	OverrideId OverrideId `json:"overrideId"`
+	Body       *DecideMalwareOverrideJSONRequestBody
+}
+
+type DecideMalwareOverrideResponseObject interface {
+	VisitDecideMalwareOverrideResponse(w http.ResponseWriter) error
+}
+
+type DecideMalwareOverride204Response struct {
+}
+
+func (response DecideMalwareOverride204Response) VisitDecideMalwareOverrideResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DecideMalwareOverridedefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response DecideMalwareOverridedefaultJSONResponse) VisitDecideMalwareOverrideResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WithdrawMalwareOverrideRequestObject struct {
+	ProjectId  ProjectId  `json:"projectId"`
+	OverrideId OverrideId `json:"overrideId"`
+}
+
+type WithdrawMalwareOverrideResponseObject interface {
+	VisitWithdrawMalwareOverrideResponse(w http.ResponseWriter) error
+}
+
+type WithdrawMalwareOverride204Response struct {
+}
+
+func (response WithdrawMalwareOverride204Response) VisitWithdrawMalwareOverrideResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type WithdrawMalwareOverridedefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response WithdrawMalwareOverridedefaultJSONResponse) VisitWithdrawMalwareOverrideResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListMembersRequestObject struct {
 	ProjectId ProjectId `json:"projectId"`
 }
@@ -11124,6 +11686,9 @@ type StrictServerInterface interface {
 	// (PUT /platform/group-roles/{role}/{group})
 	GrantPlatformGroupRole(ctx context.Context, request GrantPlatformGroupRoleRequestObject) (GrantPlatformGroupRoleResponseObject, error)
 
+	// (GET /platform/malware)
+	GetMalwareEngine(ctx context.Context, request GetMalwareEngineRequestObject) (GetMalwareEngineResponseObject, error)
+
 	// (GET /platform/policy)
 	GetPlatformPolicy(ctx context.Context, request GetPlatformPolicyRequestObject) (GetPlatformPolicyResponseObject, error)
 
@@ -11272,6 +11837,18 @@ type StrictServerInterface interface {
 
 	// (GET /projects/{projectId}/images/{imageId}/sbom/{format})
 	GetSBOM(ctx context.Context, request GetSBOMRequestObject) (GetSBOMResponseObject, error)
+
+	// (GET /projects/{projectId}/malware-overrides)
+	ListMalwareOverrides(ctx context.Context, request ListMalwareOverridesRequestObject) (ListMalwareOverridesResponseObject, error)
+
+	// (POST /projects/{projectId}/malware-overrides)
+	RequestMalwareOverride(ctx context.Context, request RequestMalwareOverrideRequestObject) (RequestMalwareOverrideResponseObject, error)
+
+	// (POST /projects/{projectId}/malware-overrides/{overrideId}/decision)
+	DecideMalwareOverride(ctx context.Context, request DecideMalwareOverrideRequestObject) (DecideMalwareOverrideResponseObject, error)
+
+	// (POST /projects/{projectId}/malware-overrides/{overrideId}/withdraw)
+	WithdrawMalwareOverride(ctx context.Context, request WithdrawMalwareOverrideRequestObject) (WithdrawMalwareOverrideResponseObject, error)
 
 	// (GET /projects/{projectId}/members)
 	ListMembers(ctx context.Context, request ListMembersRequestObject) (ListMembersResponseObject, error)
@@ -11879,6 +12456,30 @@ func (sh *strictHandler) GrantPlatformGroupRole(w http.ResponseWriter, r *http.R
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GrantPlatformGroupRoleResponseObject); ok {
 		if err := validResponse.VisitGrantPlatformGroupRoleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetMalwareEngine operation middleware
+func (sh *strictHandler) GetMalwareEngine(w http.ResponseWriter, r *http.Request) {
+	var request GetMalwareEngineRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetMalwareEngine(ctx, request.(GetMalwareEngineRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMalwareEngine")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMalwareEngineResponseObject); ok {
+		if err := validResponse.VisitGetMalwareEngineResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -13220,6 +13821,126 @@ func (sh *strictHandler) GetSBOM(w http.ResponseWriter, r *http.Request, project
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetSBOMResponseObject); ok {
 		if err := validResponse.VisitGetSBOMResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListMalwareOverrides operation middleware
+func (sh *strictHandler) ListMalwareOverrides(w http.ResponseWriter, r *http.Request, projectId ProjectId) {
+	var request ListMalwareOverridesRequestObject
+
+	request.ProjectId = projectId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListMalwareOverrides(ctx, request.(ListMalwareOverridesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListMalwareOverrides")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListMalwareOverridesResponseObject); ok {
+		if err := validResponse.VisitListMalwareOverridesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RequestMalwareOverride operation middleware
+func (sh *strictHandler) RequestMalwareOverride(w http.ResponseWriter, r *http.Request, projectId ProjectId) {
+	var request RequestMalwareOverrideRequestObject
+
+	request.ProjectId = projectId
+
+	var body RequestMalwareOverrideJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RequestMalwareOverride(ctx, request.(RequestMalwareOverrideRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RequestMalwareOverride")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RequestMalwareOverrideResponseObject); ok {
+		if err := validResponse.VisitRequestMalwareOverrideResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DecideMalwareOverride operation middleware
+func (sh *strictHandler) DecideMalwareOverride(w http.ResponseWriter, r *http.Request, projectId ProjectId, overrideId OverrideId) {
+	var request DecideMalwareOverrideRequestObject
+
+	request.ProjectId = projectId
+	request.OverrideId = overrideId
+
+	var body DecideMalwareOverrideJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DecideMalwareOverride(ctx, request.(DecideMalwareOverrideRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DecideMalwareOverride")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DecideMalwareOverrideResponseObject); ok {
+		if err := validResponse.VisitDecideMalwareOverrideResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// WithdrawMalwareOverride operation middleware
+func (sh *strictHandler) WithdrawMalwareOverride(w http.ResponseWriter, r *http.Request, projectId ProjectId, overrideId OverrideId) {
+	var request WithdrawMalwareOverrideRequestObject
+
+	request.ProjectId = projectId
+	request.OverrideId = overrideId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.WithdrawMalwareOverride(ctx, request.(WithdrawMalwareOverrideRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "WithdrawMalwareOverride")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(WithdrawMalwareOverrideResponseObject); ok {
+		if err := validResponse.VisitWithdrawMalwareOverrideResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

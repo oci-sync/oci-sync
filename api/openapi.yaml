@@ -442,6 +442,46 @@ paths:
       responses:
         '204': {description: Recorded}
         default: {$ref: '#/components/responses/Error'}
+  /projects/{projectId}/malware-overrides:
+    parameters: [{$ref: '#/components/parameters/ProjectId'}]
+    get:
+      tags: [malware]
+      operationId: listMalwareOverrides
+      description: The project's overrides of malware detections, newest first.
+      responses:
+        '200': {description: Overrides, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/MalwareOverride'}}}}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [malware]
+      operationId: requestMalwareOverride
+      description: Asks a risk manager to let one detection through, as a false positive. It covers that file of that layer, flagged by that signature, in this project, until it expires. Who asks cannot decide.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/RequestMalwareOverride'}}}
+      responses:
+        '201': {description: Pending validation, content: {application/json: {schema: {$ref: '#/components/schemas/MalwareOverride'}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{projectId}/malware-overrides/{overrideId}/withdraw:
+    parameters: [{$ref: '#/components/parameters/ProjectId'}, {$ref: '#/components/parameters/OverrideId'}]
+    post:
+      tags: [malware]
+      operationId: withdrawMalwareOverride
+      description: By the requester or a project owner, while it is pending.
+      responses:
+        '204': {description: Withdrawn}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{projectId}/malware-overrides/{overrideId}/decision:
+    parameters: [{$ref: '#/components/parameters/ProjectId'}, {$ref: '#/components/parameters/OverrideId'}]
+    post:
+      tags: [malware]
+      operationId: decideMalwareOverride
+      description: A risk manager other than the requester validates or rejects it. Rejecting a validated override revokes it, and what it let through is attested again.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DecideOverrideRequest'}}}
+      responses:
+        '204': {description: Recorded}
+        default: {$ref: '#/components/responses/Error'}
   /projects/{projectId}/risk-register.csv:
     parameters: [{$ref: '#/components/parameters/ProjectId'}]
     get:
@@ -766,6 +806,14 @@ paths:
       responses:
         '200': {description: Setting, content: {application/json: {schema: {$ref: '#/components/schemas/Signing'}}}}
         default: {$ref: '#/components/responses/Error'}
+  /platform/malware:
+    get:
+      tags: [platform]
+      operationId: getMalwareEngine
+      description: The malware scanner as the builder last saw it. Malware scanning is switched in the builder's configuration, OCISYNC_MALWARE_ENABLED.
+      responses:
+        '200': {description: Engine, content: {application/json: {schema: {$ref: '#/components/schemas/MalwareEngine'}}}}
+        default: {$ref: '#/components/responses/Error'}
   /platform/signing/backfill:
     get:
       tags: [platform]
@@ -997,6 +1045,7 @@ components:
   parameters:
     ProjectId: {name: projectId, in: path, required: true, schema: {type: string, format: uuid}}
     RiskId: {name: riskId, in: path, required: true, schema: {type: string, format: uuid}}
+    OverrideId: {name: overrideId, in: path, required: true, schema: {type: string, format: uuid}}
     ImageId: {name: imageId, in: path, required: true, schema: {type: string, format: uuid}}
     RuleId: {name: ruleId, in: path, required: true, schema: {type: string, format: uuid}}
     RegistryId: {name: registryId, in: path, required: true, schema: {type: string, format: uuid}}
@@ -1065,9 +1114,10 @@ components:
         createdAt: {type: string, format: date-time}
     ProjectSettings:
       type: object
-      required: [displayName, description, destination, owners, ownersOnlyRules, platformPullWindow]
+      required: [displayName, description, destination, owners, ownersOnlyRules, platformPullWindow, malwareFailOpen]
       properties:
         ownersOnlyRules: {type: boolean}
+        malwareFailOpen: {type: boolean, description: 'When something could not be scanned for malware: false fails the gate (fail closed), true lets it through with a warning (fail open). A detection blocks either way.'}
         pullWindow: {$ref: '#/components/schemas/PullWindow'}
         platformPullWindow: {$ref: '#/components/schemas/PullWindow'}
         displayName: {type: string}
@@ -1079,6 +1129,7 @@ components:
       required: [displayName, description, ownersOnlyRules]
       properties:
         ownersOnlyRules: {type: boolean, description: Only owners may edit sync rules}
+        malwareFailOpen: {type: boolean, description: Left out, it does not change}
         pullWindow: {$ref: '#/components/schemas/PullWindow'}
         displayName: {type: string, minLength: 1, maxLength: 100}
         description: {type: string, maxLength: 2000}
@@ -1471,6 +1522,7 @@ components:
         signatures: {type: array, items: {$ref: '#/components/schemas/ImageSignature'}}
         unsigned: {type: array, items: {$ref: '#/components/schemas/UnsignedPush'}, description: 'Where it was pushed with no signature of ours, while signing was off'}
         scannedAt: {type: string, format: date-time}
+        malware: {$ref: '#/components/schemas/MalwareResult'}
     Feed:
       type: object
       required: [name, enabled, maxAgeHours, stale, records, message]
@@ -1612,6 +1664,89 @@ components:
         entry: {$ref: '#/components/schemas/RiskEntry'}
         assessments: {type: array, items: {$ref: '#/components/schemas/AssessmentVersion'}}
         decisions: {type: array, items: {$ref: '#/components/schemas/RiskDecision'}}
+    MalwareResult:
+      description: What the malware scan found in each layer, with the newest result of each. Absent while malware scanning is off.
+      type: object
+      required: [engine, dbVersion, scannedFiles, skippedFiles, detections, problems, layers]
+      properties:
+        engine: {type: string}
+        dbVersion: {type: string}
+        scannedFiles: {type: integer}
+        skippedFiles: {type: integer}
+        detections: {type: integer}
+        problems: {type: array, items: {type: string}, description: Why a layer was not scanned completely}
+        layers: {type: array, items: {$ref: '#/components/schemas/MalwareLayer'}}
+    MalwareLayer:
+      type: object
+      required: [digest, scanned, files, skipped, detections, moreSkipped, moreDetections]
+      properties:
+        digest: {type: string}
+        scanned: {type: boolean, description: False when the layer was never scanned}
+        dbVersion: {type: string}
+        engine: {type: string}
+        scannedAt: {type: string, format: date-time}
+        files: {type: integer}
+        error: {type: string, description: Why the scan of the layer did not finish}
+        skipped: {type: array, items: {$ref: '#/components/schemas/MalwareSkip'}}
+        moreSkipped: {type: integer, description: Skipped files beyond those listed}
+        detections: {type: array, items: {$ref: '#/components/schemas/MalwareDetection'}}
+        moreDetections: {type: integer}
+    MalwareSkip:
+      type: object
+      required: [path, reason]
+      properties: {path: {type: string, description: Empty for the rest of the layer}, reason: {type: string}}
+    MalwareDetection:
+      type: object
+      required: [path, signature]
+      properties:
+        path: {type: string}
+        signature: {type: string}
+        override: {$ref: '#/components/schemas/MalwareOverride'}
+    MalwareOverride:
+      type: object
+      required: [id, layer, path, signature, image, justification, expiresOn, state, requester, createdAt, validators]
+      properties:
+        id: {type: string, format: uuid}
+        layer: {type: string}
+        path: {type: string}
+        signature: {type: string}
+        image: {type: string, description: Where it was seen}
+        justification: {type: string}
+        expiresOn: {type: string, format: date}
+        state: {type: string, enum: [pending, validated, rejected, withdrawn, expired]}
+        requester: {type: string}
+        createdAt: {type: string, format: date-time}
+        decidedAt: {type: string, format: date-time}
+        validators: {type: array, items: {type: string}}
+    RequestMalwareOverride:
+      type: object
+      required: [imageId, layer, path, signature, justification, expiresOn]
+      properties:
+        imageId: {type: string, format: uuid, description: The platform image it was found in}
+        layer: {type: string, pattern: '^sha256:[a-f0-9]{64}$'}
+        path: {type: string, minLength: 1, maxLength: 4096}
+        signature: {type: string, minLength: 1, maxLength: 256}
+        justification: {type: string, minLength: 10, maxLength: 4000, description: Why it is a false positive}
+        expiresOn: {type: string, format: date, description: 'At most as far ahead as a High residual risk may be accepted: 8 months unless the policy says otherwise'}
+    DecideOverrideRequest:
+      type: object
+      required: [action, comment]
+      properties:
+        action: {type: string, enum: [validate, reject]}
+        comment: {type: string, minLength: 1, maxLength: 4000}
+    MalwareEngine:
+      type: object
+      required: [enabled, address, engine, dbVersion, maxAgeHours, stale, message]
+      properties:
+        enabled: {type: boolean, description: OCISYNC_MALWARE_ENABLED of the builder}
+        address: {type: string, description: 'Where clamd is: OCISYNC_CLAMD_ADDRESS'}
+        engine: {type: string}
+        dbVersion: {type: string, description: The version of the daily database}
+        dbTime: {type: string, format: date-time, description: When it was published}
+        maxAgeHours: {type: integer, description: OCISYNC_MALWARE_DB_MAX_AGE}
+        stale: {type: boolean, description: Older than that}
+        checkedAt: {type: string, format: date-time}
+        message: {type: string, description: Why the last check failed}
     DecideRequest:
       type: object
       required: [action, comment]
@@ -1748,7 +1883,7 @@ components:
     SigningSource: {type: string, enum: [vault, pkcs11, awskms, azurekv, file], description: 'file: a key file in OCISYNC_SIGN_KEY_DIR, for testing only'}
     SystemStatus:
       type: object
-      required: [evaluationMode, signing, signingKeyActive, email, webhooks, ldap, oidc, dependencyTrack]
+      required: [evaluationMode, signing, signingKeyActive, email, webhooks, ldap, oidc, dependencyTrack, malwareScan]
       properties:
         evaluationMode: {type: boolean, description: 'Signing is off: what is admitted is pushed unsigned, and cannot be verified in production'}
         signing: {type: boolean, description: OCISYNC_SIGNING_ENABLED of the builder}
@@ -1758,6 +1893,7 @@ components:
         ldap: {type: boolean, description: OCISYNC_LDAP_ENABLED. Off, the local administrator is the only account.}
         oidc: {type: boolean, description: Not available yet}
         dependencyTrack: {type: boolean, description: Not available yet}
+        malwareScan: {type: boolean, description: OCISYNC_MALWARE_ENABLED of the builder}
         builderStartedAt: {type: string, format: date-time, description: When the builder last started and reported its switches. Absent before it ever did.}
     SigningBackfill:
       type: object

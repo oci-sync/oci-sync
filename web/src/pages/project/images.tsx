@@ -7,6 +7,7 @@ import { Link, useParams, useSearchParams } from 'react-router'
 import { CopyButton, Counts, Failure, Kev, Load, Page, Pager, Severity, Status, usePage, When } from '@/components/app/common'
 import { AssessMany } from '@/components/app/assess-many'
 import { AssessmentForm } from '@/components/app/assessment'
+import { MalwareCard } from '@/components/app/malware'
 import { Pick, PickAll, useSelection } from '@/components/app/select'
 import { Button } from '@/components/ui/button'
 import { Input, Select } from '@/components/ui/form'
@@ -118,6 +119,7 @@ export function ImagePage() {
             ['Tags', rows.map((r) => r.tag).join(', ') || 'none'], ['Cache', row?.cached ? 'In the builder cache' : 'Not cached'], ['Scanned', <When key="w" at={d.scannedAt} />]]} /></div></Card>
         <Card><CardHead title="Signatures" hint="Ours, in the internal registry" />{d.signatures.length || d.unsigned.length ? <Table label="Signatures"><thead><tr><Th>Pushed as</Th><Th>Key</Th><Th>Signature</Th><Th>Signed</Th></tr></thead><tbody>{d.signatures.map((s) => <tr key={s.destination + s.signature}><Td className="min-w-44 wrap-anywhere">{s.destination}</Td><Td>{s.key} <Badge tone={s.keyState === 'active' ? 'good' : 'neutral'}>{word(s.keyState)}</Badge></Td><Td><Mono>{shortDigest(s.signature)}</Mono></Td><Td><When at={s.signedAt} /></Td></tr>)}
           {d.unsigned.map((u) => <tr key={'u' + u.destination}><Td className="min-w-44 wrap-anywhere">{u.destination}</Td><Td colSpan={3}><Badge tone="medium">Unsigned</Badge> <span className="text-muted">Pushed while signing was off. A cluster that requires our signature refuses it until a backfill signs it.</span></Td></tr>)}</tbody></Table> : row?.status === 'pushed' ? <Empty title="Unsigned">It was pushed without our signature.</Empty> : <Empty title="Not in the internal registry">Unless signing is off, it is signed when it is pushed.</Empty>}</Card>
+        {d.malware && <MalwareCard m={d.malware} iid={iid} />}
         <Card className="p-5"><Tabs defaultValue="findings">
           <TabList label="Contents"><Tab value="findings">{chart ? `Misconfigurations (${d.misconfigurations.length})` : `Findings (${d.findings.length})`}</Tab>{!chart && <Tab value="sbom">SBOM</Tab>}{d.unscannable.length > 0 && <Tab value="unscannable">Unscannable ({d.unscannable.length})</Tab>}</TabList>
           <TabPanel value="findings">{chart ? <Misconfigurations list={d.misconfigurations} /> : <Findings findings={d.findings} repository={d.repository} registry={row?.registry} scanned={!!d.scannedAt} />}</TabPanel>

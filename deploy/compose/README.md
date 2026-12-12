@@ -106,6 +106,7 @@ with the chain in `state/signing-chain.pem`.
 | `mail` | `dev` | reads mail at http://localhost:8025 | `SMTP_HOST` |
 | `openbao` | `signing` | key service | yours: `BAO_ADDR` |
 | `openbao-agent` | `signing` | keeps the builder's token fresh | the same, signed in to yours |
+| `clamav` | `malware` | clamd and freshclam, for [malware scanning](../../README.md#malware-scanning), with its signatures in `clamav-db` | the same, or yours: `CLAMD_ADDRESS` |
 | `tool` | `tool` | one-off commands | the same |
 
 ## In production
@@ -154,6 +155,8 @@ BAO_ADDR=https://vault.corp.example:8200
 PROXY_URL=http://proxy.corp.example:3128
 DIRECT=false                                  # databases and Maven through the proxy
 ATTESTATION_FORMATS=notation
+MALWARE_ENABLED=true                          # with clamav (--profile malware) or your clamd
+CLAMD_ADDRESS=clamav:3310
 ```
 
 Any other setting of the [configuration](../../README.md#configuration) goes into a
@@ -181,7 +184,9 @@ Any other setting of the [configuration](../../README.md#configuration) goes int
 docker compose --profile signing up -d postgres openbao-agent api builder
 ```
 
-Name the services: Zot and the development OpenBao are not started. With your own
+Name the services: Zot and the development OpenBao are not started. With malware
+scanning, add `--profile malware` and `clamav`; air-gapped, its private mirror goes in
+`clamav.env` (see [Enable it](../../README.md#enable-it)). With your own
 database, run `docker compose run --rm --no-deps migrate` first, then leave `postgres`
 out and add `--no-deps`. Without a key service, leave `openbao-agent` out and set
 `SIGNING_ENABLED=false`.

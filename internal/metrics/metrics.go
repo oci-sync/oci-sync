@@ -25,6 +25,12 @@ var help = map[string]string{
 	"signing_key_expiry_seconds": "Seconds until a signing key's certificates expire.", "signing_key_active": "Whether a signing key is active.", "signing_enabled": "Whether images are signed before they are pushed.", "resign_pending": "Images that only this key has signed.",
 	"runs_open": "Runs queued or in progress.", "run_oldest_open_seconds": "Age of the oldest of them.", "rules_overdue": "Rules whose run is more than 15 minutes late.", "runs_failed_day": "Runs that failed in the last day.",
 	"tags": "Tags by their newest state.", "pushed_tags": "Tags in the internal registry.", "risks_pending": "Risk entries waiting for a decision.", "risks_expiring": "Acceptances that expire within 30 days.", "notifications_unsent": "Notifications that could not be sent for an hour.",
+	"malware_enabled": "Whether images and charts are scanned for malware.", "malware_layers_scanned_total": "Layers and chart archives scanned for malware.",
+	"malware_layers_infected_total": "Of them, those with a detection.", "malware_layers_failed_total": "Of them, those the scan could not finish.",
+	"malware_detections_total": "Files the engine flagged.", "malware_skipped_files_total": "Files not scanned for a limit or an error.",
+	"malware_cache_hits_total": "Layers whose result was current, and not scanned again.", "malware_scan_seconds_total": "Time spent scanning layers.",
+	"malware_db_age_seconds": "Age of the engine's signature database.", "malware_db_max_age_seconds": "Age at which it is too old.",
+	"malware_engine_failing": "Whether the last check of the engine failed.", "malware_overrides_pending": "Malware overrides waiting for a decision.",
 }
 
 var names = map[string][]string{
@@ -34,6 +40,9 @@ var names = map[string][]string{
 	"signing_key_expiry_seconds": {"key", "state"}, "signing_key_active": nil, "signing_enabled": nil, "resign_pending": {"key"},
 	"runs_open": nil, "run_oldest_open_seconds": nil, "rules_overdue": nil, "runs_failed_day": nil, "tags": {"state"}, "pushed_tags": nil,
 	"risks_pending": nil, "risks_expiring": nil, "notifications_unsent": nil,
+	"malware_enabled": nil, "malware_layers_scanned_total": nil, "malware_layers_infected_total": nil, "malware_layers_failed_total": nil, "malware_detections_total": nil,
+	"malware_skipped_files_total": nil, "malware_cache_hits_total": nil, "malware_scan_seconds_total": nil, "malware_db_age_seconds": nil, "malware_db_max_age_seconds": nil,
+	"malware_engine_failing": nil, "malware_overrides_pending": nil,
 }
 
 // New returns a collector that reads the database on every scrape.
@@ -64,7 +73,9 @@ func (c *collector) Collect(ch chan<- prometheus.Metric) {
 	ops, err5 := c.store.Operations(ctx)
 	tags, err6 := c.store.TagStatesAll(ctx)
 	platform, err7 := c.store.PlatformSettings(ctx)
-	for _, err := range []error{err1, err2, err3, err4, err5, err6, err7} {
+	mal, err8 := c.store.MalwareEngine(ctx)
+	pending, err9 := c.store.PendingMalwareOverrides(ctx)
+	for _, err := range []error{err1, err2, err3, err4, err5, err6, err7, err8, err9} {
 		if err != nil {
 			ch <- prometheus.NewInvalidMetric(c.desc["cache_used_bytes"], err)
 			return
@@ -105,5 +116,20 @@ func (c *collector) Collect(ch chan<- prometheus.Metric) {
 		if f.UpdatedAt != nil {
 			put(g, "feed_age_seconds", time.Since(*f.UpdatedAt).Seconds(), f.Name)
 		}
+	}
+	put(g, "malware_enabled", b[platform.MalwareEnabled])
+	if !platform.MalwareEnabled {
+		return
+	}
+	for n, v := range map[string]float64{"malware_layers_scanned_total": float64(mal.LayersScanned), "malware_layers_infected_total": float64(mal.LayersInfected),
+		"malware_layers_failed_total": float64(mal.LayersFailed), "malware_detections_total": float64(mal.Detections), "malware_skipped_files_total": float64(mal.SkippedFiles),
+		"malware_cache_hits_total": float64(mal.CacheHits), "malware_scan_seconds_total": mal.ScanSeconds} {
+		put(prometheus.CounterValue, n, v)
+	}
+	put(g, "malware_db_max_age_seconds", float64(mal.MaxAgeHours)*3600)
+	put(g, "malware_engine_failing", b[mal.Message != ""])
+	put(g, "malware_overrides_pending", float64(pending))
+	if mal.DbTime != nil {
+		put(g, "malware_db_age_seconds", time.Since(*mal.DbTime).Seconds())
 	}
 }

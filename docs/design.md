@@ -102,6 +102,7 @@ flowchart TD
 | D19 | The SBOM is **CycloneDX JSON**, from syft; SPDX JSON is made as well only when `OCISYNC_SBOM_FORMATS` lists it. Each is attached to its platform image as a referrer, and the admission attestation names it by digest | Decided on 2026-12-11 (US-05). Dependency-Track and most tools read CycloneDX; the VEX export (D18) and the image page already use it. |
 | D20 | **Two deployment targets, one image**: `deploy/compose/` and `deploy/helm/oci-sync/`. Compose is the development stack and, with every address outside in `.env`, a documented baseline for one host. OpenBao and its agent are in its `signing` profile; the default stack has no key service. Helm's getting started is a test-cluster quickstart (`deploy/helm/quickstart/`) that runs PostgreSQL, Zot and a directory next to the chart | Decided on 2026-12-11 (US-C1). The Compose OpenBao keeps raft storage and unseals itself rather than run `-dev`, which keeps everything in memory and would lose the signing key at every restart. Scheduling stays River periodic jobs (D13): there is no CronJob. |
 | D21 | **Every service outside has a switch, off by default**: `OCISYNC_SIGNING_ENABLED`, `OCISYNC_LDAP_ENABLED`, `OCISYNC_EMAIL_ENABLED`, `OCISYNC_WEBHOOKS_ENABLED`, and the reserved `OCISYNC_OIDC_ENABLED` and `OCISYNC_DEPENDENCY_TRACK_ENABLED`, which refuse `true`. A setting of a service whose switch is off, or a switch without what it needs, stops startup. Signing is no longer switched in the interface: the builder writes its switch to `platform_settings` at startup and audits a change. Off, the SBOM, VEX and admission attestation are still pushed, unsigned, with `"signed": false`, and a backfill job signs them later by digest. Without a directory, the local administrator acts alone, its self-decisions audited as `evaluationMode`. `oci-sync init` makes an evaluation's state, a test-only key file included | Decided on 2026-12-11 (US-C2). `docker compose up` must need nothing but PostgreSQL and a registry, and a service that is off must never be contacted. A switch in the configuration, not the database, is what an operator can see and review. Cost: four-eyes risk decisions need the directory; the key file is for testing only. |
+| D22 | **Malware gate with clamd** (US-06), off by default (`OCISYNC_MALWARE_ENABLED`). The builder streams each layer, decompresses it itself (gzip, zstd or plain tar) and sends each regular file to clamd with `INSTREAM`; nothing is unpacked to disk and libclamav is not linked. Results are kept per layer digest and are current while clamd has the database they were made with, or for `OCISYNC_MALWARE_RESCAN_AFTER` (24 h). Any detection blocks unless an override covers it: one project, layer, path and signature, with an expiry bounded as a High risk acceptance, under the four-eyes rule of risks. A skipped file is never clean: projects fail closed (*incomplete*) or open. The admission predicate v1 gains a `malware` gate and `malwareOverrides`, additively; the report is a referrer `application/vnd.ocisync.malware-report.v1+json` | Decided on 2026-12-12 (US-06). ClamAV is GPL: a TCP protocol keeps it a separate program, and a `Scanner` interface leaves room for other engines. Decompressing in the builder rather than in the scan child keeps Landlock's rules unchanged; the child gains no network. Rescanning at every database version, which freshclam changes hourly, would rescan every layer every hour. Cost: a layer is read twice when it is scanned for malware and analysed, from the cache. |
 
 **D15, Trivy.** Trivy had a supply-chain compromise in March 2026
 (GHSA-69fq-xp46-6x23, GO-2026-4919). The affected Go module range is
@@ -461,6 +462,23 @@ Deployment (phase 8):
     of ours signed, and re-issues its unsigned attestations. One runs at a time;
     it stops when signing is turned off or the active key changes, and can be
     started again: what it signed stays signed.
+123. US-06: the malware gate runs after the vulnerability gate passes, on every
+    platform; a platform whose layers are not cached is pulled for it, unless
+    every layer's result is current. Before the tag it is decided again, in the
+    push transaction, with the overrides as they are then (`FOR SHARE`).
+124. An override names the layer digest, not the image: it lets the same file
+    through in every image of the project that has that layer, and nothing else.
+    Overrides are not VEX: VEX is about vulnerabilities.
+125. The attestation's `malware` gate is decided again at each renewal, on the
+    newest results: a rescan that finds something, or an override that ends or
+    is revoked, makes the next attestation `"admitted": false`, within the hour.
+    `validUntil` is bounded by the earliest override expiry, as by risks.
+126. clamd's own limits (`MaxScanSize`, `MaxFiles`, recursion) are its
+    configuration. What it leaves out of an archive it does not report, unless
+    `AlertExceedsMax`; OCI Sync cannot see it. The README says so.
+127. The ClamAV image starts as root to own its volume: the chart's ClamAV pod
+    meets the *baseline* standard, not *restricted*. Every OCI Sync pod still
+    meets *restricted*.
 
 ## 5. Data model
 
@@ -473,6 +491,7 @@ Deployment (phase 8):
 | Artifacts | `images`, `image_manifests`, `sboms`, `scans`, `sync_item_images` |
 | Vuln data | `vuln_feeds`, `cve_enrichment` |
 | Risk | `risk_entries` (with the packages' purls in `components`), `risk_assessments` (with the VEX `status` and `vex_justification`) and `risk_decisions` (append-only), `risk_reminders`, `notification_settings`, `notifications` |
+| Malware | `malware_scans` (newest result per layer), `malware_engine` (clamd's database and counters), `malware_overrides`, `malware_override_decisions` (append-only) |
 | Trust | `signing_keys`, `signing_tests`, `trust_policies`, `trust_tests`, `pushed_tags`, `signatures`, `push_history` (append-only), `attestations` (append-only: marked as superseded once, never deleted; with the OpenVEX referrers issued with each) |
 | Cache | `cache_images`, `cache_blobs`, `cache_image_blobs`, `cache_stats` |
 | Interface | `builder_endpoints` |

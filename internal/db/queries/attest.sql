@@ -1,7 +1,7 @@
 -- name: AddAttestation :one
 INSERT INTO attestations (project_id, registry_id, repository, destination, subject, statement, statement_digest, admitted, risks, findings,
-    key_id, manifest, signature, bundle, issued_at, valid_until, supersedes, vex_manifest, vex_signature, vex_bundle)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) RETURNING id;
+    key_id, manifest, signature, bundle, issued_at, valid_until, supersedes, vex_manifest, vex_signature, vex_bundle, malware_overrides)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21) RETURNING id;
 -- name: CurrentAttestation :one
 SELECT * FROM attestations WHERE destination = $1 AND subject = $2 AND superseded_at IS NULL;
 -- name: LockCurrentAttestation :one

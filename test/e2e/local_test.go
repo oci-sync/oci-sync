@@ -143,6 +143,25 @@ func (s *local) prepare(f *files) {
 	})
 }
 
+// clamd needs OCISYNC_TEST_CLAMD, the path of a clamd binary.
+func (s *local) clamd() string {
+	l, err := net.Listen("tcp", s.ip+":0")
+	must(s.t, err)
+	addr := l.Addr().(*net.TCPAddr)
+	l.Close()
+	conf := s.f.write("clamd.conf", []byte(clamdConf(s.f.dir+"/clamav", s.ip, addr.Port)))
+	s.spawn("clamd", nil, need(s.t, "OCISYNC_TEST_CLAMD"), "--config-file="+conf)
+	eventually(s.t, "clamd", func() (bool, string) {
+		c, err := net.Dial("tcp", addr.String())
+		if err != nil {
+			return false, err.Error()
+		}
+		c.Close()
+		return true, ""
+	})
+	return addr.String()
+}
+
 func (s *local) sql(q string) {
 	ctx := context.Background()
 	c, err := pgx.ConnectConfig(ctx, s.admin)

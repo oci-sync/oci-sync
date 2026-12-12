@@ -25,6 +25,7 @@ import (
 	"ocisync/internal/db"
 	"ocisync/internal/db/gen"
 	"ocisync/internal/gate"
+	"ocisync/internal/malware"
 	"ocisync/internal/registry"
 	"ocisync/internal/scan"
 	"ocisync/internal/signing"
@@ -80,12 +81,15 @@ type stored struct {
 	Image    uuid.UUID      `json:"image"`
 	Platform string         `json:"platform"`
 	Findings []scan.Finding `json:"findings"`
+	// Malware is what the malware gate decided on; nil while it is off.
+	Malware *malware.Summary `json:"malware,omitempty"`
 }
 
 // judgement is what the gate saw when it said yes the last time.
 type judgement struct {
-	acc   acceptance
-	found map[uuid.UUID][]scan.Finding // by image
+	acc     acceptance
+	found   map[uuid.UUID][]scan.Finding  // by image
+	malware map[uuid.UUID]malware.Summary // by image; nil while it is off
 }
 
 // needy keeps the findings the gate asks an accepted risk for.
@@ -139,7 +143,11 @@ func (p *Pipeline) admit(ctx context.Context, q *gen.Queries, repo *target.Repo,
 	var plats []stored
 	evidence := []attest.Evidence{}
 	for _, r := range rows {
-		plats = append(plats, stored{r.ID, r.Platform, needy(j.found[r.ID])})
+		st := stored{Image: r.ID, Platform: r.Platform, Findings: needy(j.found[r.ID])}
+		if m, ok := j.malware[r.ID]; ok {
+			st.Malware = &m
+		}
+		plats = append(plats, st)
 		if ev, ok := pl.evidence[r.Digest]; ok {
 			evidence = append(evidence, ev)
 		}
@@ -210,21 +218,56 @@ func (p *Pipeline) issue(ctx context.Context, q *gen.Queries, repo *target.Repo,
 		keyID = &k.key.ID
 	}
 	valid := attest.ValidUntil(now, p.Attest.Lifetime, risks, certEnd)
-	if !valid.After(now.Add(time.Minute)) {
-		return false, refused{"failed", "an attestation would expire at once: an accepted risk or the signing certificate ends now"}
-	}
 	pred := x.pred
 	for i := range pred.Gates {
 		if pred.Gates[i].Gate == attest.GateVulns {
 			pred.Gates[i] = vulns
 		}
 	}
+	// The malware gate, on what was stored with the platforms, and the overrides
+	// as they are now. It is part of the decision when it was when admitted.
+	var overIDs []uuid.UUID
+	refusal := ""
+	pred.Gates = slices.DeleteFunc(pred.Gates, func(g attest.Gate) bool { return g.Gate == attest.GateMalware })
+	pred.MalwareOverrides = nil
+	if sums := malwareSummaries(x.platforms); sums != nil {
+		// The newest results: a later scan may have found what the one before
+		// did not. Then the attestation is not renewed as an admission.
+		if sums, err = freshMalware(ctx, q, x.platforms); err != nil {
+			return false, err
+		}
+		ov, err := p.overridesOf(ctx, q, x.project)
+		if err != nil {
+			return false, err
+		}
+		o := ov.decide(sums)
+		pred.Gates = append(pred.Gates, malwareGate(o))
+		overIDs = o.Overrides
+		if pred.MalwareOverrides, err = overrideDetails(ctx, q, overIDs); err != nil {
+			return false, err
+		}
+		for _, d := range pred.MalwareOverrides {
+			day, err := time.Parse(time.DateOnly, d.Expires)
+			if end := day.AddDate(0, 0, 1); err == nil && end.Before(valid) {
+				valid = end
+			}
+		}
+		if !o.Passed {
+			refusal = "malware was found, or a malware override it relied on expired or was revoked"
+		}
+	}
+	if overIDs == nil {
+		overIDs = []uuid.UUID{}
+	}
+	if !valid.After(now.Add(time.Minute)) {
+		return false, refused{"failed", "an attestation would expire at once: an accepted risk, a malware override or the signing certificate ends now"}
+	}
 	pred.Admitted = !slices.ContainsFunc(pred.Gates, func(g attest.Gate) bool { return !g.Passed })
 	pred.Signed = k != nil
 	reason := x.reason
 	if x.prev != nil && !x.always {
-		due, why := attest.Due(attest.Current{Admitted: x.prev.Admitted, Risks: x.prev.Risks, Key: orNil(x.prev.KeyID), ValidUntil: x.prev.ValidUntil},
-			attest.Next{Admitted: pred.Admitted, Risks: ids, Key: orNil(keyID), ValidUntil: valid}, now, p.Attest.Lifetime)
+		due, why := attest.Due(attest.Current{Admitted: x.prev.Admitted, Risks: x.prev.Risks, Overrides: x.prev.MalwareOverrides, Key: orNil(x.prev.KeyID), ValidUntil: x.prev.ValidUntil},
+			attest.Next{Admitted: pred.Admitted, Risks: ids, Overrides: overIDs, Refusal: refusal, Key: orNil(keyID), ValidUntil: valid}, now, p.Attest.Lifetime)
 		if !due {
 			return false, nil
 		}
@@ -287,7 +330,7 @@ func (p *Pipeline) issue(ctx context.Context, q *gen.Queries, repo *target.Repo,
 	_, err = q.AddAttestation(ctx, gen.AddAttestationParams{ProjectID: x.project, RegistryID: x.registry, Repository: x.repository, Destination: x.dest,
 		Subject: x.subject.Digest.String(), Statement: raw, StatementDigest: digest.FromBytes(raw).String(), Admitted: pred.Admitted, Risks: ids,
 		Findings: findings, KeyID: keyID, Manifest: got.Statement, Signature: got.Signature, Bundle: got.Bundle, IssuedAt: now, ValidUntil: valid, Supersedes: supersedes,
-		VexManifest: vexGot.Statement, VexSignature: vexGot.Signature, VexBundle: vexGot.Bundle})
+		VexManifest: vexGot.Statement, VexSignature: vexGot.Signature, VexBundle: vexGot.Bundle, MalwareOverrides: overIDs})
 	return err == nil, err
 }
 
@@ -345,6 +388,39 @@ func components(r gen.AcceptedRiskDetailsRow) []string {
 		return r.Components
 	}
 	return []string{vex.Fallback(r.Family, r.Package, r.Version)}
+}
+
+// freshMalware is malwareSummaries from the newest results, and kept in the
+// platforms, so that the attestation stores what it decided on.
+func freshMalware(ctx context.Context, q *gen.Queries, plats []stored) ([]malware.Summary, error) {
+	var ids []uuid.UUID
+	for _, s := range plats {
+		if s.Malware != nil {
+			ids = append(ids, s.Image)
+		}
+	}
+	now, err := malwareOf(ctx, q, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range plats {
+		if m, ok := now[plats[i].Image]; ok && plats[i].Malware != nil {
+			plats[i].Malware = &m
+		}
+	}
+	return malwareSummaries(plats), nil
+}
+
+// malwareSummaries are the platforms' malware summaries; nil when none was
+// scanned for malware.
+func malwareSummaries(plats []stored) []malware.Summary {
+	var out []malware.Summary
+	for _, s := range plats {
+		if s.Malware != nil {
+			out = append(out, *s.Malware)
+		}
+	}
+	return out
 }
 
 // decide is the gate on vulnerabilities, on stored findings, and the
