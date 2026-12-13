@@ -51,7 +51,7 @@ func bootstrapAdmin(ctx context.Context, store *db.Store, a config.Admin) error 
 // the active key has not signed yet; what was pushed unsigned waits for the
 // backfill that a platform admin starts.
 func recordSwitches(ctx context.Context, store *db.Store, client *jobs.Client, cfg *config.Config) error {
-	sign, email, hooks, mal := cfg.Sign.Enabled, cfg.Scan.Email, cfg.Scan.Webhooks, cfg.Malware != nil
+	sign, email, hooks := cfg.Sign.Enabled, cfg.Scan.Email, cfg.Scan.Webhooks
 	return audit.ChangeTx(audit.System(ctx), store, func(tx pgx.Tx, q *gen.Queries) (*audit.Entry, error) {
 		if err := q.LockSigning(ctx); err != nil {
 			return nil, err
@@ -66,10 +66,7 @@ func recordSwitches(ctx context.Context, store *db.Store, client *jobs.Client, c
 		if err := q.SetBuilderSwitches(ctx, gen.SetBuilderSwitchesParams{EmailEnabled: email, WebhooksEnabled: hooks}); err != nil {
 			return nil, err
 		}
-		if err := q.SetMalwareEnabled(ctx, mal); err != nil {
-			return nil, err
-		}
-		if old.SignImages == sign && old.EmailEnabled == email && old.WebhooksEnabled == hooks && old.MalwareEnabled == mal {
+		if old.SignImages == sign && old.EmailEnabled == email && old.WebhooksEnabled == hooks {
 			return nil, nil
 		}
 		if sign && !old.SignImages {
@@ -78,8 +75,8 @@ func recordSwitches(ctx context.Context, store *db.Store, client *jobs.Client, c
 			}
 		}
 		return &audit.Entry{Action: "builder.switches", Target: "platform",
-			Before: audit.State{"signing": old.SignImages, "email": old.EmailEnabled, "webhooks": old.WebhooksEnabled, "malwareScan": old.MalwareEnabled},
-			After:  audit.State{"signing": sign, "email": email, "webhooks": hooks, "malwareScan": mal}}, nil
+			Before: audit.State{"signing": old.SignImages, "email": old.EmailEnabled, "webhooks": old.WebhooksEnabled},
+			After:  audit.State{"signing": sign, "email": email, "webhooks": hooks}}, nil
 	})
 }
 

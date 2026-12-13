@@ -127,8 +127,12 @@ func (p *Pipeline) chart(ctx context.Context, s source, r gen.Rule, item gen.Syn
 		return Outcome{}, err
 	}
 	// The gate before the tag decides on what this finds.
-	if p.malwareOn() {
-		if err := p.scanChart(ctx, row, a.tgz, info.Name+"-"+info.Version+".tgz"); err != nil {
+	mal, err := p.malwareNow(ctx, p.Store.Queries)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if mal.on() {
+		if err := p.scanChart(ctx, mal, row, a.tgz, info.Name+"-"+info.Version+".tgz"); err != nil {
 			return Outcome{}, err
 		}
 	}
@@ -158,14 +162,18 @@ func (p *Pipeline) chartCurrent(ctx context.Context, plan *plan, tag string) (bo
 	}
 	plan.entries = []entry{{ocispec.Descriptor{MediaType: rows[i].MediaType, Digest: digest.Digest(rows[i].Digest), Size: rows[i].Size}, nil, tag}}
 	ok, err := p.current(ctx, plan)
-	if ok && err == nil && p.malwareOn() {
+	mal := Malware{}
+	if ok && err == nil {
+		mal, err = p.malwareNow(ctx, p.Store.Queries)
+	}
+	if ok && err == nil && mal.on() {
 		// Charts are not scanned again while they are current: unless their
 		// malware result is not.
 		row, err := p.Store.UpsertImage(ctx, gen.UpsertImageParams{RegistryID: plan.reg.ID, Repository: plan.item.Repository, Digest: rows[i].Digest, Platform: "chart", Size: rows[i].Size})
 		if err != nil {
 			return false, err
 		}
-		if ok, err = p.malwareCurrent(ctx, row.Layers); err != nil {
+		if ok, err = p.malwareCurrent(ctx, mal, row.Layers); err != nil {
 			return false, err
 		}
 	}

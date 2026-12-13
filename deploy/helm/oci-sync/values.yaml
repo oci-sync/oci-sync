@@ -171,17 +171,13 @@ notifications:
     enabled: false
 
 # Malware scanning with ClamAV: every layer of every platform, and every chart,
-# file by file, streamed to clamd. Off: nothing is scanned, and clamd is never
-# contacted. On: clamav.deploy runs clamd and freshclam here, or clamav.address
-# names a clamd of yours. "Malware scanning" in the README explains it.
+# file by file, streamed to clamd. Here only where clamd is: clamav.deploy runs
+# clamd and freshclam here, or clamav.address names a clamd of yours. A platform
+# admin then switches scanning on, and sets its limits, in Platform settings.
+# Without either, it cannot be switched on and clamd is never contacted.
+# "Malware scanning" in the README explains it.
 malwareScan:
-  enabled: false
-  maxFileMB: 100 # larger files are skipped, never taken as clean; at most clamd's StreamMaxLength
-  maxLayerGB: 10 # unpacked; the rest of a larger layer is skipped
-  layerTimeout: 15m
-  concurrency: 4 # files scanned at once, across every run
-  rescanAfter: 24h # a result made with an older database stays current this long; 0s: never
-  dbMaxAge: 72h # older, the database raises a warning and a metric
+  concurrency: 4 # files scanned at once, across every run; at most clamav.threads
   clamav:
     address: "" # host:port of your clamd, such as clamav.security:3310
     deploy: false
@@ -190,7 +186,7 @@ malwareScan:
     # freshclam goes through proxy.url to database.clamav.net.
     privateMirror: ""
     checksPerDay: 24
-    streamMaxLengthMB: 100 # at least maxFileMB
+    streamMaxLengthMB: 100 # a larger file is skipped: at least the max file size of Platform settings
     threads: 4
     persistence: {size: 4Gi, storageClass: ""}
     # The signatures take 1 to 2 GB of memory, twice that while a new database loads.

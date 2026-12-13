@@ -1250,9 +1250,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description The malware scanner as the builder last saw it. Malware scanning is switched in the builder's configuration, OCISYNC_MALWARE_ENABLED. */
+        /** @description The malware scanner as the builder last saw it, and its settings. */
         get: operations["getMalwareEngine"];
-        put?: never;
+        /** @description Switches malware scanning for every project, and sets its limits. The next decision uses them, without a restart. Switching it on needs a clamd in the builder's configuration (OCISYNC_CLAMD_ADDRESS); without one it is refused with 409. */
+        put: operations["updateMalwareSettings"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2354,9 +2355,11 @@ export interface components {
             comment: string;
         };
         MalwareEngine: {
-            /** @description OCISYNC_MALWARE_ENABLED of the builder */
+            /** @description Scanning is on: switched on in the settings, with a clamd */
             enabled: boolean;
-            /** @description Where clamd is: OCISYNC_CLAMD_ADDRESS */
+            /** @description The builder has a clamd: OCISYNC_CLAMD_ADDRESS. Without one, scanning cannot be switched on */
+            configured: boolean;
+            /** @description Where clamd is, as the builder was started */
             address: string;
             engine: string;
             /** @description The version of the daily database */
@@ -2366,14 +2369,26 @@ export interface components {
              * @description When it was published
              */
             dbTime?: string;
-            /** @description OCISYNC_MALWARE_DB_MAX_AGE */
-            maxAgeHours: number;
-            /** @description Older than that */
+            /** @description Older than settings.dbMaxAgeHours */
             stale: boolean;
             /** Format: date-time */
             checkedAt?: string;
             /** @description Why the last check failed */
             message: string;
+            settings: components["schemas"]["MalwareSettings"];
+        };
+        MalwareSettings: {
+            /** @description Scan every image and chart of every project */
+            enabled: boolean;
+            /** @description A larger file is skipped, never taken as clean. At most clamd's StreamMaxLength */
+            maxFileMB: number;
+            /** @description Unpacked. The rest of a larger layer is skipped */
+            maxLayerGB: number;
+            layerTimeoutMinutes: number;
+            /** @description How long a result made with an older database stays current. 0: rescan at every new database */
+            rescanAfterHours: number;
+            /** @description Older, the database raises a warning and a metric */
+            dbMaxAgeHours: number;
         };
         DecideRequest: {
             /** @enum {string} */
@@ -2511,7 +2526,7 @@ export interface components {
             signing: boolean;
             /** @description Whether images are signed at all */
             signImages: boolean;
-            /** @description Whether every image and chart is scanned for malware: OCISYNC_MALWARE_ENABLED of the builder */
+            /** @description Whether every image and chart is scanned for malware: switched on in Platform settings, with a clamd */
             malwareScan: boolean;
             /** @description The project's setting: what could not be scanned completely is pushed with a warning, instead of blocked */
             malwareFailOpen: boolean;
@@ -2565,7 +2580,7 @@ export interface components {
             oidc: boolean;
             /** @description Not available yet */
             dependencyTrack: boolean;
-            /** @description OCISYNC_MALWARE_ENABLED of the builder */
+            /** @description Malware scanning is on: switched on in Platform settings, with a clamd in the builder's configuration */
             malwareScan: boolean;
             /**
              * Format: date-time
@@ -4919,6 +4934,31 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Engine */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MalwareEngine"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateMalwareSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MalwareSettings"];
+            };
+        };
         responses: {
             /** @description Engine */
             200: {

@@ -75,7 +75,8 @@ func (c *collector) Collect(ch chan<- prometheus.Metric) {
 	platform, err7 := c.store.PlatformSettings(ctx)
 	mal, err8 := c.store.MalwareEngine(ctx)
 	pending, err9 := c.store.PendingMalwareOverrides(ctx)
-	for _, err := range []error{err1, err2, err3, err4, err5, err6, err7, err8, err9} {
+	malSet, err10 := c.store.MalwareSettings(ctx)
+	for _, err := range []error{err1, err2, err3, err4, err5, err6, err7, err8, err9, err10} {
 		if err != nil {
 			ch <- prometheus.NewInvalidMetric(c.desc["cache_used_bytes"], err)
 			return
@@ -117,8 +118,9 @@ func (c *collector) Collect(ch chan<- prometheus.Metric) {
 			put(g, "feed_age_seconds", time.Since(*f.UpdatedAt).Seconds(), f.Name)
 		}
 	}
-	put(g, "malware_enabled", b[platform.MalwareEnabled])
-	if !platform.MalwareEnabled {
+	// On: switched on by a platform admin, with a clamd in the builder's configuration.
+	put(g, "malware_enabled", b[malSet.Enabled])
+	if !malSet.Enabled {
 		return
 	}
 	for n, v := range map[string]float64{"malware_layers_scanned_total": float64(mal.LayersScanned), "malware_layers_infected_total": float64(mal.LayersInfected),
@@ -126,7 +128,7 @@ func (c *collector) Collect(ch chan<- prometheus.Metric) {
 		"malware_cache_hits_total": float64(mal.CacheHits), "malware_scan_seconds_total": mal.ScanSeconds} {
 		put(prometheus.CounterValue, n, v)
 	}
-	put(g, "malware_db_max_age_seconds", float64(mal.MaxAgeHours)*3600)
+	put(g, "malware_db_max_age_seconds", float64(malSet.MalwareDbMaxAgeHours)*3600)
 	put(g, "malware_engine_failing", b[mal.Message != ""])
 	put(g, "malware_overrides_pending", float64(pending))
 	if mal.DbTime != nil {

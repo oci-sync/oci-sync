@@ -213,7 +213,11 @@ func (p *Pipeline) process(ctx context.Context, run uuid.UUID, repository, tag s
 	}
 	// Malware, once the vulnerabilities pass: every layer of every platform.
 	// What was not pulled for them is pulled now, unless its result is current.
-	if p.malwareOn() {
+	mal, err := p.malwareNow(ctx, p.Store.Queries)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if mal.on() {
 		ids := make([]uuid.UUID, 0, len(children))
 		for _, c := range children {
 			layers, err := layersOf(raws[c.digest])
@@ -237,7 +241,7 @@ func (p *Pipeline) process(ctx context.Context, run uuid.UUID, repository, tag s
 				}
 				return h.img.Open(d)
 			}
-			if err := p.scanImage(ctx, rows[c.digest], layers, open); err != nil {
+			if err := p.scanImage(ctx, mal, rows[c.digest], layers, open); err != nil {
 				return Outcome{}, err
 			}
 			ids = append(ids, rows[c.digest].ID)

@@ -142,6 +142,7 @@ var Operations = map[string]Need{
 	"setPlatformPolicy":       PlatformAdmin,
 	"listFeeds":               PlatformAdmin,
 	"getMalwareEngine":        PlatformAdmin,
+	"updateMalwareSettings":   PlatformAdmin,
 	"updateFeed":              PlatformAdmin,
 	"refreshFeeds":            PlatformAdmin,
 	"getCache":                PlatformAdmin,

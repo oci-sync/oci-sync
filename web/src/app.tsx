@@ -15,6 +15,7 @@ import { Decisions } from '@/pages/decisions'
 import { Login } from '@/pages/login'
 import { Overview } from '@/pages/overview'
 import { Audit, Cache, Databases, Firewall, Policies, Projects, Roles } from '@/pages/platform/general'
+import { MalwareScanning } from '@/pages/platform/malware'
 import { Registries } from '@/pages/platform/registries'
 import { Signing } from '@/pages/platform/signing'
 import { Dashboard } from '@/pages/project/dashboard'
@@ -57,7 +58,7 @@ const router = createBrowserRouter([{
       { index: true, element: <Dashboard /> }, { path: 'risks', element: <Risks /> }, { path: 'risks/:rid', element: <RiskPage /> }, { path: 'images', element: <Images /> }, { path: 'images/:iid', element: <ImagePage /> },
       { path: 'rules', element: <Rules /> }, { path: 'rules/new', element: <RuleEditor /> }, { path: 'rules/:id', element: <RulePage /> }, { path: 'rules/:id/edit', element: <RuleEditor /> }, { path: 'pushes', element: <Pushes /> }, { path: 'settings', element: <ProjectSettings /> }, { path: '*', element: <Missing /> }] },
     { path: 'platform', element: <AdminGuard />, children: [
-      { index: true, element: <Navigate to="projects" replace /> }, { path: 'projects', element: <Projects /> }, { path: 'roles', element: <Roles /> }, { path: 'registries', element: <Registries /> }, { path: 'databases', element: <Databases /> }, { path: 'signing', element: <Signing /> },
+      { index: true, element: <Navigate to="projects" replace /> }, { path: 'projects', element: <Projects /> }, { path: 'roles', element: <Roles /> }, { path: 'registries', element: <Registries /> }, { path: 'databases', element: <Databases /> }, { path: 'malware', element: <MalwareScanning /> }, { path: 'signing', element: <Signing /> },
       { path: 'policies', element: <Policies /> }, { path: 'cache', element: <Cache /> }, { path: 'firewall', element: <Firewall /> }, { path: 'audit', element: <Audit /> }, { path: '*', element: <Missing /> }] },
     { path: '*', element: <Missing /> },
   ],

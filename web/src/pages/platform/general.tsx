@@ -5,7 +5,6 @@ import { Download, Plus, ScrollText, Trash2 } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { Link } from 'react-router'
 import { Confirm, FormError, Load, Page, When } from '@/components/app/common'
-import { MalwareEngineCard } from '@/components/app/malware'
 import { PolicyFields } from '@/components/app/policy'
 import { useDebounced } from '@/components/app/search'
 import { Button } from '@/components/ui/button'
@@ -103,7 +102,6 @@ export function Databases() {
     <Page title="Vulnerability databases" hint="Mirrored into the internal registry every six hours. The gate uses the highest severity any source reports." action={<Button variant="outline" busy={s.busy} onClick={() => s.save(() => call(api.POST('/platform/vuln-feeds-refresh')), 'The update is queued.')}>Update now</Button>}>
       <Alert>If Trivy or OSV is on and its data is missing or too old, every scan is incomplete and nothing is pushed.</Alert>
       <FormError error={s.error} />
-      <MalwareEngineCard />
       <Card><Load q={q}>{(list) => <Table label="Vulnerability databases"><thead><tr><Th>Database</Th><Th>Data from</Th><Th>Records</Th><Th>Max age (hours)</Th><Th>On</Th></tr></thead><tbody>{[...list].sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name)).map((f) => <FeedRow key={f.name + f.enabled + f.maxAgeHours} f={f} saved={(m) => toast(m)} />)}</tbody></Table>}</Load></Card>
     </Page>
   )

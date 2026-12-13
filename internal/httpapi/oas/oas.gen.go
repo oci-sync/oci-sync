@@ -1501,9 +1501,12 @@ type MalwareDetection struct {
 
 // MalwareEngine defines model for MalwareEngine.
 type MalwareEngine struct {
-	// Address Where clamd is: OCISYNC_CLAMD_ADDRESS
+	// Address Where clamd is, as the builder was started
 	Address   string     `json:"address"`
 	CheckedAt *time.Time `json:"checkedAt,omitempty"`
+
+	// Configured The builder has a clamd: OCISYNC_CLAMD_ADDRESS. Without one, scanning cannot be switched on
+	Configured bool `json:"configured"`
 
 	// DbTime When it was published
 	DbTime *time.Time `json:"dbTime,omitempty"`
@@ -1511,17 +1514,15 @@ type MalwareEngine struct {
 	// DbVersion The version of the daily database
 	DbVersion string `json:"dbVersion"`
 
-	// Enabled OCISYNC_MALWARE_ENABLED of the builder
+	// Enabled Scanning is on: switched on in the settings, with a clamd
 	Enabled bool   `json:"enabled"`
 	Engine  string `json:"engine"`
 
-	// MaxAgeHours OCISYNC_MALWARE_DB_MAX_AGE
-	MaxAgeHours int `json:"maxAgeHours"`
-
 	// Message Why the last check failed
-	Message string `json:"message"`
+	Message  string          `json:"message"`
+	Settings MalwareSettings `json:"settings"`
 
-	// Stale Older than that
+	// Stale Older than settings.dbMaxAgeHours
 	Stale bool `json:"stale"`
 }
 
@@ -1578,6 +1579,25 @@ type MalwareResult struct {
 	Problems     []string `json:"problems"`
 	ScannedFiles int      `json:"scannedFiles"`
 	SkippedFiles int      `json:"skippedFiles"`
+}
+
+// MalwareSettings defines model for MalwareSettings.
+type MalwareSettings struct {
+	// DbMaxAgeHours Older, the database raises a warning and a metric
+	DbMaxAgeHours int `json:"dbMaxAgeHours"`
+
+	// Enabled Scan every image and chart of every project
+	Enabled             bool `json:"enabled"`
+	LayerTimeoutMinutes int  `json:"layerTimeoutMinutes"`
+
+	// MaxFileMB A larger file is skipped, never taken as clean. At most clamd's StreamMaxLength
+	MaxFileMB int `json:"maxFileMB"`
+
+	// MaxLayerGB Unpacked. The rest of a larger layer is skipped
+	MaxLayerGB int `json:"maxLayerGB"`
+
+	// RescanAfterHours How long a result made with an older database stays current. 0: rescan at every new database
+	RescanAfterHours int `json:"rescanAfterHours"`
 }
 
 // MalwareSkip defines model for MalwareSkip.
@@ -1648,7 +1668,7 @@ type Pipeline struct {
 	// MalwareFailOpen The project's setting: what could not be scanned completely is pushed with a warning, instead of blocked
 	MalwareFailOpen bool `json:"malwareFailOpen"`
 
-	// MalwareScan Whether every image and chart is scanned for malware: OCISYNC_MALWARE_ENABLED of the builder
+	// MalwareScan Whether every image and chart is scanned for malware: switched on in Platform settings, with a clamd
 	MalwareScan bool   `json:"malwareScan"`
 	Policy      Policy `json:"policy"`
 
@@ -2303,7 +2323,7 @@ type SystemStatus struct {
 	// Ldap OCISYNC_LDAP_ENABLED. Off
 	Ldap bool `json:"ldap"`
 
-	// MalwareScan OCISYNC_MALWARE_ENABLED of the builder
+	// MalwareScan Malware scanning is on: switched on in Platform settings, with a clamd in the builder's configuration
 	MalwareScan bool `json:"malwareScan"`
 
 	// Oidc Not available yet
@@ -2576,6 +2596,9 @@ type CreateTokenJSONRequestBody = CreateTokenRequest
 // UpdateCacheJSONRequestBody defines body for UpdateCache for application/json ContentType.
 type UpdateCacheJSONRequestBody = CacheSettings
 
+// UpdateMalwareSettingsJSONRequestBody defines body for UpdateMalwareSettings for application/json ContentType.
+type UpdateMalwareSettingsJSONRequestBody = MalwareSettings
+
 // SetPlatformPolicyJSONRequestBody defines body for SetPlatformPolicy for application/json ContentType.
 type SetPlatformPolicyJSONRequestBody = PlatformPolicy
 
@@ -2718,6 +2741,9 @@ type ServerInterface interface {
 
 	// (GET /platform/malware)
 	GetMalwareEngine(w http.ResponseWriter, r *http.Request)
+
+	// (PUT /platform/malware)
+	UpdateMalwareSettings(w http.ResponseWriter, r *http.Request)
 
 	// (GET /platform/policy)
 	GetPlatformPolicy(w http.ResponseWriter, r *http.Request)
@@ -3104,6 +3130,11 @@ func (_ Unimplemented) GrantPlatformGroupRole(w http.ResponseWriter, r *http.Req
 
 // (GET /platform/malware)
 func (_ Unimplemented) GetMalwareEngine(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (PUT /platform/malware)
+func (_ Unimplemented) UpdateMalwareSettings(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -4108,6 +4139,20 @@ func (siw *ServerInterfaceWrapper) GetMalwareEngine(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetMalwareEngine(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateMalwareSettings operation middleware
+func (siw *ServerInterfaceWrapper) UpdateMalwareSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateMalwareSettings(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7153,6 +7198,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/platform/malware", wrapper.GetMalwareEngine)
 	})
 	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/platform/malware", wrapper.UpdateMalwareSettings)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/platform/signing/backfill", wrapper.GetSigningBackfill)
 	})
 	r.Group(func(r chi.Router) {
@@ -7919,6 +7967,45 @@ type GetMalwareEnginedefaultJSONResponse struct {
 }
 
 func (response GetMalwareEnginedefaultJSONResponse) VisitGetMalwareEngineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateMalwareSettingsRequestObject struct {
+	Body *UpdateMalwareSettingsJSONRequestBody
+}
+
+type UpdateMalwareSettingsResponseObject interface {
+	VisitUpdateMalwareSettingsResponse(w http.ResponseWriter) error
+}
+
+type UpdateMalwareSettings200JSONResponse MalwareEngine
+
+func (response UpdateMalwareSettings200JSONResponse) VisitUpdateMalwareSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateMalwareSettingsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response UpdateMalwareSettingsdefaultJSONResponse) VisitUpdateMalwareSettingsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -11695,6 +11782,9 @@ type StrictServerInterface interface {
 	// (GET /platform/malware)
 	GetMalwareEngine(ctx context.Context, request GetMalwareEngineRequestObject) (GetMalwareEngineResponseObject, error)
 
+	// (PUT /platform/malware)
+	UpdateMalwareSettings(ctx context.Context, request UpdateMalwareSettingsRequestObject) (UpdateMalwareSettingsResponseObject, error)
+
 	// (GET /platform/policy)
 	GetPlatformPolicy(ctx context.Context, request GetPlatformPolicyRequestObject) (GetPlatformPolicyResponseObject, error)
 
@@ -12486,6 +12576,37 @@ func (sh *strictHandler) GetMalwareEngine(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetMalwareEngineResponseObject); ok {
 		if err := validResponse.VisitGetMalwareEngineResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateMalwareSettings operation middleware
+func (sh *strictHandler) UpdateMalwareSettings(w http.ResponseWriter, r *http.Request) {
+	var request UpdateMalwareSettingsRequestObject
+
+	var body UpdateMalwareSettingsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateMalwareSettings(ctx, request.(UpdateMalwareSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateMalwareSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateMalwareSettingsResponseObject); ok {
+		if err := validResponse.VisitUpdateMalwareSettingsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

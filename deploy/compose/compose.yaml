@@ -8,7 +8,7 @@
 # ./dev.sh up adds what development needs, in ./state: an upstream registry, a
 # directory and a mailbox (--profile dev), and with ./dev.sh up signing OpenBao and
 # its agent (--profile signing). --profile malware adds ClamAV, with
-# MALWARE_ENABLED=true and CLAMD_ADDRESS=clamav:3310 in .env. As a production baseline, every address outside
+# CLAMD_ADDRESS=clamav:3310 in .env; scanning is switched on in Platform settings. As a production baseline, every address outside
 # comes from a variable, in .env next to this file.
 name: oci-sync-dev
 
@@ -114,11 +114,10 @@ services:
       OCISYNC_SMTP_FROM: ${SMTP_FROM:-}
       OCISYNC_SMTP_CA_FILE: ${SMTP_HOST:+/state/ca.pem}
       OCISYNC_WEBHOOKS_ENABLED: ${WEBHOOKS_ENABLED:-false}
-      # Off: nothing is scanned for malware and clamd is never contacted. On, with
-      # --profile malware: CLAMD_ADDRESS=clamav:3310, or the host:port of your clamd.
-      OCISYNC_MALWARE_ENABLED: ${MALWARE_ENABLED:-false}
+      # Where clamd is: with --profile malware CLAMD_ADDRESS=clamav:3310, or the
+      # host:port of yours. A platform admin then switches malware scanning on in
+      # Platform settings. Without it, it cannot be, and clamd is never contacted.
       OCISYNC_CLAMD_ADDRESS: ${CLAMD_ADDRESS:-}
-      OCISYNC_MALWARE_MAX_FILE_MB: ${MALWARE_MAX_FILE_MB:-}
       # A laptop has no corporate proxy. In production: PROXY_URL, and DIRECT=false.
       OCISYNC_PROXY_URL: ${PROXY_URL:-}
       OCISYNC_FEEDS_DIRECT: ${DIRECT:-true}
@@ -185,8 +184,8 @@ services:
 
   # Malware scanning, for --profile malware: clamd, and freshclam updating its
   # signatures every hour into the volume clamav-db. StreamMaxLength must be at
-  # least MALWARE_MAX_FILE_MB (100 by default): a larger file is skipped, never
-  # taken as clean. Air-gapped, in clamav.env next to this file:
+  # least the max file size of Platform settings (100 MB by default): a larger
+  # file is skipped, never taken as clean. Air-gapped, in clamav.env next to this file:
   # FRESHCLAM_CONF_PrivateMirror=https://mirror.internal/clamav (a cvdupdate
   # mirror), or FRESHCLAM_CONF_HTTPProxyServer and FRESHCLAM_CONF_HTTPProxyPort.
   clamav:

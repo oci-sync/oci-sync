@@ -118,15 +118,9 @@ spec:
             {{- end }}
             {{- $_ := set $env "WEBHOOKS_ENABLED" (ternary "true" "false" .Values.notifications.webhook.enabled) }}
             {{- with .Values.malwareScan }}
-            {{- $_ := set $env "MALWARE_ENABLED" (ternary "true" "false" .enabled) }}
-            {{- if .enabled }}
+            {{- if or .clamav.deploy .clamav.address }}
             {{- $_ := set $env "CLAMD_ADDRESS" (include "oci-sync.clamd" $) }}
-            {{- $_ := set $env "MALWARE_MAX_FILE_MB" (int .maxFileMB) }}
-            {{- $_ := set $env "MALWARE_MAX_LAYER_GB" (int .maxLayerGB) }}
-            {{- $_ := set $env "MALWARE_LAYER_TIMEOUT" .layerTimeout }}
             {{- $_ := set $env "MALWARE_CONCURRENCY" (int .concurrency) }}
-            {{- $_ := set $env "MALWARE_RESCAN_AFTER" .rescanAfter }}
-            {{- $_ := set $env "MALWARE_DB_MAX_AGE" .dbMaxAge }}
             {{- end }}
             {{- end }}
             {{- with .Values.notifications.email }}

@@ -134,6 +134,10 @@ func (s *server) GetPipeline(ctx context.Context, r oas.GetPipelineRequestObject
 	if err != nil {
 		return nil, err
 	}
+	mal, err := s.Store.MalwareSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
 	pol, err := pipeline.Policy(ctx, s.Store.Queries, r.ProjectId)
 	if err != nil {
 		return nil, err
@@ -147,7 +151,7 @@ func (s *server) GetPipeline(ctx context.Context, r oas.GetPipelineRequestObject
 		return nil, err
 	}
 	return oas.GetPipeline200JSONResponse{Cache: oas.CacheSettings{QuotaGb: set.CacheQuotaGb, RetentionDays: set.CacheRetentionDays},
-		Policy: toPolicy(pol), Signing: err == nil, SignImages: platform.SignImages, MalwareScan: platform.MalwareEnabled, MalwareFailOpen: proj.MalwareFailOpen}, nil
+		Policy: toPolicy(pol), Signing: err == nil, SignImages: platform.SignImages, MalwareScan: mal.Enabled, MalwareFailOpen: proj.MalwareFailOpen}, nil
 }
 
 // --- search

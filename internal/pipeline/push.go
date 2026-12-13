@@ -353,10 +353,11 @@ func (p *Pipeline) again(ctx context.Context, q *gen.Queries, pl *plan) (judgeme
 	if err := verdict(gate.Decide(in)); err != nil {
 		return j, err
 	}
-	if !p.malwareOn() {
-		return j, nil
+	// The malware gate, on the newest results and the overrides as they are,
+	// while a platform admin has it on.
+	if mal, err := p.malwareNow(ctx, q); err != nil || !mal.on() {
+		return j, err
 	}
-	// The malware gate, on the newest results and the overrides as they are.
 	if err := q.ShareMalwareOverrides(ctx, pl.rule.ProjectID); err != nil {
 		return j, err
 	}
@@ -740,7 +741,9 @@ func (p *Pipeline) attach(ctx context.Context, repo *target.Repo, pl *plan, img 
 		return err
 	}
 	ev.ScanReport = &attest.Ref{MediaType: ReportType, Digest: d.Digest.String()}
-	if p.malwareOn() {
+	if mal, err := p.malwareNow(ctx, p.Store.Queries); err != nil {
+		return err
+	} else if mal.on() {
 		if err := p.attachMalware(ctx, repo, pl, img, subject, &ev); err != nil {
 			return err
 		}

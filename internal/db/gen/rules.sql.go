@@ -407,7 +407,7 @@ func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]ListRunsR
 }
 
 const lockPlatformSettings = `-- name: LockPlatformSettings :one
-SELECT id, window_start, window_end, cache_quota_gb, cache_retention_days, ignore_copied_scores, unrated_medium, policy, sign_images, email_enabled, webhooks_enabled, builder_started_at, malware_enabled FROM platform_settings FOR UPDATE
+SELECT id, window_start, window_end, cache_quota_gb, cache_retention_days, ignore_copied_scores, unrated_medium, policy, sign_images, email_enabled, webhooks_enabled, builder_started_at, malware_enabled, malware_max_file_mb, malware_max_layer_gb, malware_layer_timeout_minutes, malware_rescan_after_hours, malware_db_max_age_hours FROM platform_settings FOR UPDATE
 `
 
 func (q *Queries) LockPlatformSettings(ctx context.Context) (PlatformSetting, error) {
@@ -427,6 +427,11 @@ func (q *Queries) LockPlatformSettings(ctx context.Context) (PlatformSetting, er
 		&i.WebhooksEnabled,
 		&i.BuilderStartedAt,
 		&i.MalwareEnabled,
+		&i.MalwareMaxFileMb,
+		&i.MalwareMaxLayerGb,
+		&i.MalwareLayerTimeoutMinutes,
+		&i.MalwareRescanAfterHours,
+		&i.MalwareDbMaxAgeHours,
 	)
 	return i, err
 }
@@ -460,7 +465,7 @@ func (q *Queries) LockProjectRule(ctx context.Context, arg LockProjectRuleParams
 }
 
 const platformSettings = `-- name: PlatformSettings :one
-SELECT id, window_start, window_end, cache_quota_gb, cache_retention_days, ignore_copied_scores, unrated_medium, policy, sign_images, email_enabled, webhooks_enabled, builder_started_at, malware_enabled FROM platform_settings
+SELECT id, window_start, window_end, cache_quota_gb, cache_retention_days, ignore_copied_scores, unrated_medium, policy, sign_images, email_enabled, webhooks_enabled, builder_started_at, malware_enabled, malware_max_file_mb, malware_max_layer_gb, malware_layer_timeout_minutes, malware_rescan_after_hours, malware_db_max_age_hours FROM platform_settings
 `
 
 func (q *Queries) PlatformSettings(ctx context.Context) (PlatformSetting, error) {
@@ -480,6 +485,11 @@ func (q *Queries) PlatformSettings(ctx context.Context) (PlatformSetting, error)
 		&i.WebhooksEnabled,
 		&i.BuilderStartedAt,
 		&i.MalwareEnabled,
+		&i.MalwareMaxFileMb,
+		&i.MalwareMaxLayerGb,
+		&i.MalwareLayerTimeoutMinutes,
+		&i.MalwareRescanAfterHours,
+		&i.MalwareDbMaxAgeHours,
 	)
 	return i, err
 }

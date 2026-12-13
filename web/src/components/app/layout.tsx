@@ -20,7 +20,7 @@ function Item({ to, icon, children, end, close }: { to: string; icon: ReactNode;
   return <li><NavLink to={to} end={end} onClick={close} className={({ isActive }) => cn('flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium [&_svg]:size-4.5 [&_svg]:shrink-0', isActive ? 'bg-accent text-on-accent' : 'text-foreground hover:bg-subtle')}>{icon}{children}</NavLink></li>
 }
 
-export const platformPages: [string, string][] = [['projects', 'Projects'], ['roles', 'Roles and identity'], ['registries', 'Source registries'], ['databases', 'Vulnerability databases'], ['signing', 'Signing and trust'],
+export const platformPages: [string, string][] = [['projects', 'Projects'], ['roles', 'Roles and identity'], ['registries', 'Source registries'], ['databases', 'Vulnerability databases'], ['malware', 'Malware scanning'], ['signing', 'Signing and trust'],
   ['policies', 'Policies'], ['cache', 'Builder cache'], ['firewall', 'Firewall allowlist'], ['audit', 'Audit log']]
 
 function Nav({ close }: { close?: () => void }) {

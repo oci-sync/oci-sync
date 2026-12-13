@@ -95,7 +95,7 @@ func TestComposeMinimal(t *testing.T) {
 	for n, want := range map[string]map[string]string{
 		"api": {"OCISYNC_LDAP_ENABLED": "false", "OCISYNC_ADMIN_USERNAME": "admin", "OCISYNC_ADMIN_PASSWORD_FILE": "", "OCISYNC_LDAP_URL": "", "OCISYNC_LDAP_CA_FILE": ""},
 		"builder": {"OCISYNC_SIGNING_ENABLED": "false", "OCISYNC_EMAIL_ENABLED": "false", "OCISYNC_WEBHOOKS_ENABLED": "false", "OCISYNC_SIGN_KEY_DIR": "", "OCISYNC_SIGN_VAULT_ADDR": "", "OCISYNC_SIGN_VAULT_TOKEN_PATH": "", "OCISYNC_SMTP_HOST": "", "OCISYNC_SMTP_CA_FILE": "",
-			"OCISYNC_MALWARE_ENABLED": "false", "OCISYNC_CLAMD_ADDRESS": ""},
+			"OCISYNC_CLAMD_ADDRESS": ""},
 	} {
 		for k, v := range want {
 			if got := p.Services[n].Environment[k]; got == nil || *got != v {
@@ -128,7 +128,7 @@ func TestComposeMalware(t *testing.T) {
 	if d := compose(t, dir, nil).Services["builder"].DependsOn["clamav"]; d.Required {
 		t.Errorf("without the profile the builder waits for clamav: %+v", d)
 	}
-	p := compose(t, dir, map[string]string{"MALWARE_ENABLED": "true", "CLAMD_ADDRESS": "clamav:3310"}, "malware")
+	p := compose(t, dir, map[string]string{"CLAMD_ADDRESS": "clamav:3310"}, "malware")
 	c, ok := p.Services["clamav"]
 	if !ok {
 		t.Fatal("no clamav")
@@ -144,7 +144,7 @@ func TestComposeMalware(t *testing.T) {
 		t.Errorf("StreamMaxLength %v", got)
 	}
 	b := p.Services["builder"]
-	for k, v := range map[string]string{"OCISYNC_MALWARE_ENABLED": "true", "OCISYNC_CLAMD_ADDRESS": "clamav:3310"} {
+	for k, v := range map[string]string{"OCISYNC_CLAMD_ADDRESS": "clamav:3310"} {
 		if got := b.Environment[k]; got == nil || *got != v {
 			t.Errorf("%s=%v", k, got)
 		}

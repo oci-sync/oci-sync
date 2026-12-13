@@ -165,7 +165,6 @@ type MalwareEngine struct {
 	Engine         string
 	DbVersion      string
 	DbTime         *time.Time
-	MaxAgeHours    int32
 	CheckedAt      *time.Time
 	Message        string
 	LayersScanned  int64
@@ -241,19 +240,24 @@ type PlatformRole struct {
 }
 
 type PlatformSetting struct {
-	ID                 bool
-	WindowStart        int32
-	WindowEnd          int32
-	CacheQuotaGb       int32
-	CacheRetentionDays int32
-	IgnoreCopiedScores bool
-	UnratedMedium      bool
-	Policy             []byte
-	SignImages         bool
-	EmailEnabled       bool
-	WebhooksEnabled    bool
-	BuilderStartedAt   *time.Time
-	MalwareEnabled     bool
+	ID                         bool
+	WindowStart                int32
+	WindowEnd                  int32
+	CacheQuotaGb               int32
+	CacheRetentionDays         int32
+	IgnoreCopiedScores         bool
+	UnratedMedium              bool
+	Policy                     []byte
+	SignImages                 bool
+	EmailEnabled               bool
+	WebhooksEnabled            bool
+	BuilderStartedAt           *time.Time
+	MalwareEnabled             bool
+	MalwareMaxFileMb           int32
+	MalwareMaxLayerGb          int32
+	MalwareLayerTimeoutMinutes int32
+	MalwareRescanAfterHours    int32
+	MalwareDbMaxAgeHours       int32
 }
 
 type Project struct {

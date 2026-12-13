@@ -230,6 +230,16 @@ func (p *Pipeline) issue(ctx context.Context, q *gen.Queries, repo *target.Repo,
 	refusal := ""
 	pred.Gates = slices.DeleteFunc(pred.Gates, func(g attest.Gate) bool { return g.Gate == attest.GateMalware })
 	pred.MalwareOverrides = nil
+	mal, err := p.malwareNow(ctx, q)
+	if err != nil {
+		return false, err
+	}
+	if !mal.on() {
+		// Switched off since: the decision no longer depends on it.
+		for i := range x.platforms {
+			x.platforms[i].Malware = nil
+		}
+	}
 	if sums := malwareSummaries(x.platforms); sums != nil {
 		// The newest results: a later scan may have found what the one before
 		// did not. Then the attestation is not renewed as an admission.

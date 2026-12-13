@@ -52,7 +52,7 @@ spec:
         - podSelector:
             matchLabels: {{- include "oci-sync.selector" (dict "root" . "component" "clamav") | nindent 14 }}
       ports: [{protocol: TCP, port: 3310}]
-    {{- else if .Values.malwareScan.enabled }}
+    {{- else if .Values.malwareScan.clamav.address }}
     {{- include "oci-sync.egress" (list $n.clamd) | nindent 4 }}
     {{- end }}
     {{- if $n.builderInternet }}

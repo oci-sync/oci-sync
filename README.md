@@ -266,9 +266,13 @@ is switched off is never contacted.
 | `auth.ldap.enabled` | `OCISYNC_LDAP_ENABLED` (API) | the local administrator is the only account; it may own projects and decide its own risk requests, and the audit log marks each such decision `evaluationMode`. Two risk managers return with the directory | `OCISYNC_LDAP_URL`, the bind DN and password, the base DN |
 | `notifications.email.enabled` | `OCISYNC_EMAIL_ENABLED` (builder) | no mail | `OCISYNC_SMTP_HOST`, `OCISYNC_SMTP_FROM` |
 | `notifications.webhook.enabled` | `OCISYNC_WEBHOOKS_ENABLED` (builder) | project webhooks are not called | nothing |
-| `malwareScan.enabled` | `OCISYNC_MALWARE_ENABLED` (builder) | nothing is [scanned for malware](#malware-scanning), clamd is never contacted, and attestations have no `malware` gate | `OCISYNC_CLAMD_ADDRESS`: a clamd that answers at startup |
 | `auth.oidc.enabled` | `OCISYNC_OIDC_ENABLED` | | on the roadmap: `true` is refused |
 | `dependencyTrack.enabled` | `OCISYNC_DEPENDENCY_TRACK_ENABLED` | | on the roadmap: `true` is refused |
+
+[Malware scanning](#malware-scanning) is switched by a platform admin, in Platform
+settings → Malware scanning. The configuration only says where clamd is
+(`malwareScan.clamav`, `OCISYNC_CLAMD_ADDRESS`): without it, scanning cannot be switched
+on and clamd is never contacted.
 
 **From an earlier version**, set the switch of every service you use: a key service,
 SMTP, webhook or LDAP setting without it now stops OCI Sync at startup. An installation
@@ -347,11 +351,8 @@ switch, which then decides.
 | `OCISYNC_SMTP_USER`, `OCISYNC_SMTP_PASSWORD`, `OCISYNC_SMTP_CA_FILE` | | |
 | `OCISYNC_WEBHOOKS_ENABLED` | `false` | [Switch](#switches) of project webhooks |
 | `OCISYNC_WEBHOOKS_DIRECT`, `OCISYNC_WEBHOOKS_PRIVATE` | | `true` skips the proxy, and then allows private addresses |
-| `OCISYNC_MALWARE_ENABLED` | `false` | [Switch](#switches) of [malware scanning](#malware-scanning), and of every setting below |
-| `OCISYNC_CLAMD_ADDRESS` | | `host:port` of clamd, such as `clamav:3310` |
-| `OCISYNC_MALWARE_MAX_FILE_MB`, `OCISYNC_MALWARE_MAX_LAYER_GB`, `OCISYNC_MALWARE_LAYER_TIMEOUT`, `OCISYNC_MALWARE_CONCURRENCY` | `100`, `10`, `15m`, `4` | [Limits](#limits) |
-| `OCISYNC_MALWARE_RESCAN_AFTER` | `24h` | How long a layer's result made with an older database stays current, up to `720h`. `0s`: at every new database |
-| `OCISYNC_MALWARE_DB_MAX_AGE` | `72h` | When the ClamAV database counts as too old: a warning and a metric |
+| `OCISYNC_CLAMD_ADDRESS` | | `host:port` of clamd, such as `clamav:3310`. With it, a platform admin can switch [malware scanning](#malware-scanning) on |
+| `OCISYNC_MALWARE_CONCURRENCY` | `4` | Files sent to clamd at once, across every run. At most clamd's `MaxThreads` |
 
 ## Firewall allowlist
 
@@ -484,7 +485,7 @@ scanning on, the builder scans every layer of every platform of each image, and 
 chart archive, with [ClamAV](https://www.clamav.net)'s clamd. It sends the files one by
 one, as it decompresses the layer: nothing is unpacked to disk. Any detection blocks the
 image (status *blocked*), unless a risk manager overrides it. It is off by default:
-then nothing is scanned, and clamd is never contacted.
+then nothing is scanned, and attestations have no `malware` gate.
 
 ClamAV is GPL. OCI Sync does not link it: it talks to clamd over TCP (`INSTREAM`), so
 clamd runs as a service of its own. Other engines can be added behind the same
@@ -492,22 +493,29 @@ interface.
 
 ### Enable it
 
-On, the builder needs a clamd that answers before it starts: it waits up to 3 minutes
-for one that is still loading its database, then stops with a message that says what is
-wrong. Platform → Vulnerability databases shows the ClamAV database's version and age.
+First give the builder a clamd, then switch scanning on in **Platform settings →
+Malware scanning**. The page shows the ClamAV database's version and age, and refuses to
+switch on while the builder has no clamd, or while its last check of clamd failed. The
+switch and the [limits](#limits) apply from the next decision, without a restart, to
+every project, and are in the audit log (`platform.malware_updated`). Switching on or
+off issues every attestation again, with or without the `malware` gate.
 
-* **Compose**: in `.env`, `COMPOSE_PROFILES=malware`, `MALWARE_ENABLED=true` and
-  `CLAMD_ADDRESS=clamav:3310`. The profile runs `clamav/clamav` with freshclam, and keeps
-  the signatures in the volume `clamav-db`. The first start downloads a few hundred MB.
+* **Compose**: in `.env`, `COMPOSE_PROFILES=malware` and `CLAMD_ADDRESS=clamav:3310`.
+  The profile runs `clamav/clamav` with freshclam, and keeps the signatures in the volume
+  `clamav-db`. The first start downloads a few hundred MB.
 * **Helm, clamd deployed by the chart**:
-  `malwareScan: {enabled: true, clamav: {deploy: true}}`. It runs clamd and freshclam in
+  `malwareScan: {clamav: {deploy: true}}`. It runs clamd and freshclam in
   a StatefulSet with a volume for the signatures, with 2 GiB of memory requested and 4 GiB
   allowed: the signatures take 1 to 2 GB, twice that while a new database loads. Its
   image starts as root to own its volume, then runs as the user `clamav`: its namespace
   needs the "baseline" Pod Security Standard. Only the builder may reach it.
-* **An existing clamd**: `malwareScan: {enabled: true, clamav: {address: clamd.security:3310}}`
+* **An existing clamd**: `malwareScan: {clamav: {address: clamd.security:3310}}`
   (`OCISYNC_CLAMD_ADDRESS`), and its address in `networkPolicy.clamd.to`. clamd must
   listen on TCP (`TCPSocket`).
+
+While scanning is switched on, the builder does not start without a clamd that answers:
+it waits up to 3 minutes for one that is still loading its database, then stops with a
+message that says what is wrong. Switched off, it only warns.
 
 freshclam updates the signatures every hour when it can reach `database.clamav.net`,
 directly or through the proxy (the chart passes `proxy.url` to it). **Air-gapped**, run
@@ -516,19 +524,24 @@ internet is reachable, through the proxy (`cvd config set --dbdir …`, then `cv
 each day and `cvd serve`, or serve the directory with any web server), and point
 freshclam at it: `malwareScan.clamav.privateMirror: https://clamav-mirror.internal`
 with Helm, or `FRESHCLAM_CONF_PrivateMirror=https://clamav-mirror.internal` in
-`clamav.env` next to `compose.yaml`. A database older than `OCISYNC_MALWARE_DB_MAX_AGE`
-(3 days) raises a warning, the metric `ocisync_malware_db_age_seconds` and the alert
+`clamav.env` next to `compose.yaml`. A database older than the setting *Database too
+old after* (3 days) raises a warning, the metric `ocisync_malware_db_age_seconds` and the alert
 `OCISyncMalwareDatabaseStale`. Scans go on with it.
 
 ### Limits
 
-| Builder | Chart | Default | |
-|---|---|---|---|
-| `OCISYNC_MALWARE_MAX_FILE_MB` | `maxFileMB` | `100` | A larger file is skipped. clamd's `StreamMaxLength` (and `MaxFileSize`) must be at least this: the chart and the Compose profile set both to 100M |
-| `OCISYNC_MALWARE_MAX_LAYER_GB` | `maxLayerGB` | `10` | Unpacked. The rest of a larger layer is skipped |
-| `OCISYNC_MALWARE_LAYER_TIMEOUT` | `layerTimeout` | `15m` | Per layer |
-| `OCISYNC_MALWARE_CONCURRENCY` | `concurrency` | `4` | Files scanned at once, across every run. At most clamd's `MaxThreads` |
-| `OCISYNC_MALWARE_RESCAN_AFTER` | `rescanAfter` | `24h` | How long a result made with an older database stays current |
+In Platform settings → Malware scanning:
+
+| Setting | Default | |
+|---|---|---|
+| Largest file | 100 MB | A larger file is skipped. clamd's `StreamMaxLength` (and `MaxFileSize`) must be at least this, or clamd refuses it and it is skipped too: the chart (`malwareScan.clamav.streamMaxLengthMB`) and the Compose profile set both to 100M |
+| Largest layer, unpacked | 10 GB | The rest of a larger layer is skipped |
+| Time per layer | 15 minutes | |
+| Keep a result for | 24 hours | How long a result made with an older database stays current, up to 720. 0: at every new database |
+| Database too old after | 72 hours | A warning, and the metric `ocisync_malware_db_age_seconds` |
+
+In the configuration, `OCISYNC_MALWARE_CONCURRENCY` (`malwareScan.concurrency`, 4) is how
+many files are sent to clamd at once, across every run: at most clamd's `MaxThreads`.
 
 A file that is over a limit, or that clamd cannot read, is **skipped with its reason,
 never taken as clean**. What a project does then is its setting (Settings → *Push what
@@ -542,9 +555,9 @@ archive, and it says nothing of what goes beyond them, unless `AlertExceedsMax y
 which reports it as `Heuristics.Limits.Exceeded`: a detection, which then blocks.
 
 Results are kept by layer digest: a layer that many images share is scanned once. A
-result is current while clamd has the database it was made with, or for
-`OCISYNC_MALWARE_RESCAN_AFTER` after that; then the next run of a rule that selects it
-scans it again, with the database there is then. `0s` rescans at every new database,
+result is current while clamd has the database it was made with, or for *Keep a result
+for* after that; then the next run of a rule that selects it scans it again, with the
+database there is then. 0 rescans at every new database,
 which with hourly updates means every layer, every hour. A rescan that finds something
 in an image that was pushed makes its next attestation `"admitted": false`, within the
 hour.
@@ -792,7 +805,8 @@ The API exports `ocisync_http_request_seconds`, by operation and status.
 | Every image is *incomplete* | A database is missing or too old: Platform → Vulnerability databases. Right after the installation, the first download takes a while |
 | *blocked*: "malware found" | The image page's Malware card says which file, layer and signature. A false positive needs an [override](#overrides) |
 | *incomplete*: "malware scan … not scanned completely" | A file over a [limit](#limits), or clamd failed or timed out. Raise the limit (and clamd's `StreamMaxLength` with it), or let the project fail open |
-| The builder does not start: "clamd at … does not answer" | `OCISYNC_CLAMD_ADDRESS`, the network policy, or clamd without a database yet: its first start downloads one |
+| The builder does not start: "clamd at … does not answer" | `OCISYNC_CLAMD_ADDRESS`, the network policy, or clamd without a database yet: its first start downloads one. Or switch scanning off in Platform settings |
+| Malware scanning cannot be switched on | "The builder has no clamd": set `OCISYNC_CLAMD_ADDRESS` and restart the builder. "did not answer the builder's last check": as above; the builder checks every 15 minutes |
 | *incomplete*: Maven | The mirror answered 429 or 5xx. The run tries again by itself |
 | *failed*: no signing key is active | Add one and activate it, or [switch signing off](#without-signing) |
 | OCI Sync does not start: "…is not true" | A setting of a service whose [switch](#switches) is off. Switch it on, or remove the setting |

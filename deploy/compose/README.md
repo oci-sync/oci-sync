@@ -155,8 +155,7 @@ BAO_ADDR=https://vault.corp.example:8200
 PROXY_URL=http://proxy.corp.example:3128
 DIRECT=false                                  # databases and Maven through the proxy
 ATTESTATION_FORMATS=notation
-MALWARE_ENABLED=true                          # with clamav (--profile malware) or your clamd
-CLAMD_ADDRESS=clamav:3310
+CLAMD_ADDRESS=clamav:3310                     # clamav (--profile malware) or your clamd; then switch scanning on in Platform settings
 ```
 
 Any other setting of the [configuration](../../README.md#configuration) goes into a

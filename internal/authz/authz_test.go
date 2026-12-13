@@ -70,7 +70,7 @@ var expected = map[string][]string{
 	"getNotifications": {"admin", "riskmgr", "owner", "ownerToken"}, "setNotifications": {"admin", "owner", "ownerToken"},
 	"getPlatformPolicy": {"admin"}, "setPlatformPolicy": {"admin"},
 	"listImages": view, "getImage": view, "getSBOM": view, "listPushes": view, "getDashboard": view, "getPipeline": view, "search": {"admin", "auditor", "riskmgr", "owner", "developer", "readonly", "nobody", "ownerToken"},
-	"getMalwareEngine": {"admin"}, "listFeeds": {"admin"}, "updateFeed": {"admin"}, "refreshFeeds": {"admin"}, "getCache": {"admin"}, "updateCache": {"admin"}, "purgeCache": {"admin"},
+	"getMalwareEngine": {"admin"}, "updateMalwareSettings": {"admin"}, "listFeeds": {"admin"}, "updateFeed": {"admin"}, "refreshFeeds": {"admin"}, "getCache": {"admin"}, "updateCache": {"admin"}, "purgeCache": {"admin"},
 	"getFirewall": {"admin"}, "exportFirewall": {"admin"},
 	"getPullWindow": {"admin"}, "setPullWindow": {"admin"}, "getSigning": {"admin"}, "setSigning": {"admin"}, "getSigningBackfill": {"admin"}, "startSigningBackfill": {"admin"},
 	"startSigningTest": {"admin"}, "getSigningTest": {"admin"}, "listSigningKeys": {"admin"}, "createSigningKey": {"admin"}, "activateSigningKey": {"admin"}, "deleteSigningKey": {"admin"},

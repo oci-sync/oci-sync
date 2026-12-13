@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 // Every setting is in the README, and the README has no setting that nothing reads.
@@ -113,14 +112,12 @@ func TestSwitches(t *testing.T) {
 		ok   func(*Config) bool
 	}{
 		{"all off", Builder, nil, "", func(c *Config) bool { return !c.Sign.Enabled && !c.Scan.Email && !c.Scan.Webhooks && c.Malware == nil }},
-		{"clamd without malware scanning", Builder, map[string]string{"CLAMD_ADDRESS": "clamav:3310"}, "OCISYNC_CLAMD_ADDRESS: set, but OCISYNC_MALWARE_ENABLED is not true", nil},
-		{"malware scanning without clamd", Builder, map[string]string{"MALWARE_ENABLED": "true"}, "needs OCISYNC_CLAMD_ADDRESS", nil},
-		{"clamd without a port", Builder, map[string]string{"MALWARE_ENABLED": "true", "CLAMD_ADDRESS": "clamav"}, "needs OCISYNC_CLAMD_ADDRESS", nil},
-		{"a malware limit", Builder, map[string]string{"MALWARE_ENABLED": "true", "CLAMD_ADDRESS": "clamav:3310", "MALWARE_LAYER_TIMEOUT": "1s"}, "OCISYNC_MALWARE_LAYER_TIMEOUT must be a duration from 1m0s", nil},
-		{"malware scanning", Builder, map[string]string{"MALWARE_ENABLED": "true", "CLAMD_ADDRESS": "clamav:3310", "MALWARE_RESCAN_AFTER": "0s"}, "",
+		{"concurrency without clamd", Builder, map[string]string{"MALWARE_CONCURRENCY": "8"}, "OCISYNC_MALWARE_CONCURRENCY: set, but OCISYNC_CLAMD_ADDRESS is not", nil},
+		{"clamd without a port", Builder, map[string]string{"CLAMD_ADDRESS": "clamav"}, "OCISYNC_CLAMD_ADDRESS must be the host:port", nil},
+		{"too many at once", Builder, map[string]string{"CLAMD_ADDRESS": "clamav:3310", "MALWARE_CONCURRENCY": "65"}, "OCISYNC_MALWARE_CONCURRENCY must be from 1 to 64", nil},
+		{"a clamd", Builder, map[string]string{"CLAMD_ADDRESS": "clamav:3310"}, "",
 			func(c *Config) bool {
-				m := c.Malware
-				return m != nil && m.Address == "clamav:3310" && m.MaxFile == 100<<20 && m.MaxLayer == 10<<30 && m.LayerTimeout == 15*time.Minute && m.Concurrency == 4 && m.RescanAfter == 0 && m.DBMaxAge == 72*time.Hour
+				return c.Malware != nil && c.Malware.Address == "clamav:3310" && c.Malware.Concurrency == 4
 			}},
 		{"a key service without signing", Builder, map[string]string{"SIGN_VAULT_ADDR": "https://bao:8200"}, "OCISYNC_SIGN_VAULT_ADDR: set, but OCISYNC_SIGNING_ENABLED is not true", nil},
 		{"signing without a key service", Builder, map[string]string{"SIGNING_ENABLED": "true"}, "needs a key service", nil},

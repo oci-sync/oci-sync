@@ -43,23 +43,17 @@ type Config struct {
 	Secrets               Secrets
 	Scan                  Scan
 	Sign                  Sign
-	// Malware is set when malware scanning is on (US-06): the builder only.
+	// Malware is set when the builder has a clamd (US-06): the builder only.
+	// A platform admin switches scanning on, and sets its limits, in Platform
+	// settings; without a clamd it cannot be switched on.
 	Malware *Malware
 }
 
-// Malware is how layers and charts are scanned with clamd. Its limits must agree
-// with clamd's: MaxFile at most StreamMaxLength.
+// Malware is where clamd is, and how many files it is sent at once: at most
+// clamd's MaxThreads.
 type Malware struct {
-	Address      string // host:port of clamd
-	MaxFile      int64  // bytes; larger files are skipped
-	MaxLayer     int64  // uncompressed bytes; the rest of a larger layer is skipped
-	LayerTimeout time.Duration
-	Concurrency  int
-	// RescanAfter is how old a layer's result may get before the next run
-	// scans it again, with the database there is then. 0: at every new one.
-	RescanAfter time.Duration
-	// DBMaxAge is when the signature database counts as too old.
-	DBMaxAge time.Duration
+	Address     string // host:port of clamd
+	Concurrency int
 }
 
 type Admin struct{ Username, Password string }
@@ -287,35 +281,18 @@ func Load(role string) (*Config, error) {
 		} else {
 			given("EMAIL_ENABLED", smtp...)
 		}
-		malware := []string{"CLAMD_ADDRESS", "MALWARE_MAX_FILE_MB", "MALWARE_MAX_LAYER_GB", "MALWARE_LAYER_TIMEOUT", "MALWARE_CONCURRENCY", "MALWARE_RESCAN_AFTER", "MALWARE_DB_MAX_AGE"}
-		if on("MALWARE_ENABLED") {
-			m := &Malware{Address: g("CLAMD_ADDRESS", ""), MaxFile: size("MALWARE_MAX_FILE_MB", "100") << 20, MaxLayer: size("MALWARE_MAX_LAYER_GB", "10") << 30,
-				Concurrency: int(size("MALWARE_CONCURRENCY", "4"))}
+		// Where clamd is. Scanning itself is switched on in Platform settings.
+		if addr := g("CLAMD_ADDRESS", ""); addr != "" {
+			m := &Malware{Address: addr, Concurrency: int(size("MALWARE_CONCURRENCY", "4"))}
 			if host, port, err := net.SplitHostPort(m.Address); err != nil || host == "" || port == "" {
-				errs = append(errs, errors.New("OCISYNC_MALWARE_ENABLED=true needs OCISYNC_CLAMD_ADDRESS, the host:port of clamd, such as clamav:3310"))
-			}
-			if m.MaxFile < 1<<20 || m.MaxFile > 4<<30 {
-				errs = append(errs, errors.New("OCISYNC_MALWARE_MAX_FILE_MB must be from 1 to 4096, and at most clamd's StreamMaxLength"))
-			}
-			if m.MaxLayer < 1<<30 {
-				errs = append(errs, errors.New("OCISYNC_MALWARE_MAX_LAYER_GB must be at least 1"))
+				errs = append(errs, errors.New("OCISYNC_CLAMD_ADDRESS must be the host:port of clamd, such as clamav:3310"))
 			}
 			if m.Concurrency < 1 || m.Concurrency > 64 {
 				errs = append(errs, errors.New("OCISYNC_MALWARE_CONCURRENCY must be from 1 to 64, and at most clamd's MaxThreads"))
 			}
-			dur := func(name, v string, least, top time.Duration) time.Duration {
-				d, err := time.ParseDuration(v)
-				if err != nil || d < least || d > top {
-					errs = append(errs, fmt.Errorf("OCISYNC_%s must be a duration from %s to %s", name, least, top))
-				}
-				return d
-			}
-			m.LayerTimeout = dur("MALWARE_LAYER_TIMEOUT", g("MALWARE_LAYER_TIMEOUT", "15m"), time.Minute, 6*time.Hour)
-			m.RescanAfter = dur("MALWARE_RESCAN_AFTER", g("MALWARE_RESCAN_AFTER", "24h"), 0, 30*24*time.Hour)
-			m.DBMaxAge = dur("MALWARE_DB_MAX_AGE", g("MALWARE_DB_MAX_AGE", "72h"), time.Hour, 365*24*time.Hour)
 			c.Malware = m
-		} else {
-			given("MALWARE_ENABLED", malware...)
+		} else if set("MALWARE_CONCURRENCY") {
+			errs = append(errs, errors.New("OCISYNC_MALWARE_CONCURRENCY: set, but OCISYNC_CLAMD_ADDRESS is not; set it, or remove it"))
 		}
 		if c.Scan.Webhooks = on("WEBHOOKS_ENABLED"); c.Scan.Webhooks {
 			c.Scan.WebhooksDirect, c.Scan.WebhooksPrivate = on("WEBHOOKS_DIRECT"), on("WEBHOOKS_PRIVATE")

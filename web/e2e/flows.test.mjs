@@ -407,6 +407,13 @@ scene('an administrator manages the platform', async () => {
   await page.getByLabel('Maximum age of kev in hours').fill(String(90 + Math.floor(Math.random() * 60)))
   await page.getByRole('button', { name: 'Save' }).click()
   await toast(page, 'kev was updated')
+  // Without a clamd in the builder's configuration, scanning cannot be switched on; its limits can be set.
+  await page.goto('/platform/malware'); await settled(page)
+  await page.getByText('The builder has no clamd').waitFor()
+  assert.ok(await page.getByLabel('Scan every image and chart for malware').isDisabled())
+  await page.getByLabel('Keep a result for (hours)').fill(String(12 + Math.floor(Math.random() * 12)))
+  await page.getByRole('button', { name: 'Save' }).click()
+  await toast(page, 'The settings were saved')
   await page.goto('/platform/policies'); await settled(page)
   await page.getByLabel('Findings that nobody rates do not block').check()
   await page.getByText('This loosens the gate').waitFor()

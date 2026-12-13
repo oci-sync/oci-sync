@@ -810,7 +810,17 @@ paths:
     get:
       tags: [platform]
       operationId: getMalwareEngine
-      description: The malware scanner as the builder last saw it. Malware scanning is switched in the builder's configuration, OCISYNC_MALWARE_ENABLED.
+      description: The malware scanner as the builder last saw it, and its settings.
+      responses:
+        '200': {description: Engine, content: {application/json: {schema: {$ref: '#/components/schemas/MalwareEngine'}}}}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      tags: [platform]
+      operationId: updateMalwareSettings
+      description: Switches malware scanning for every project, and sets its limits. The next decision uses them, without a restart. Switching it on needs a clamd in the builder's configuration (OCISYNC_CLAMD_ADDRESS); without one it is refused with 409.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/MalwareSettings'}}}
       responses:
         '200': {description: Engine, content: {application/json: {schema: {$ref: '#/components/schemas/MalwareEngine'}}}}
         default: {$ref: '#/components/responses/Error'}
@@ -1736,17 +1746,28 @@ components:
         comment: {type: string, minLength: 1, maxLength: 4000}
     MalwareEngine:
       type: object
-      required: [enabled, address, engine, dbVersion, maxAgeHours, stale, message]
+      required: [enabled, configured, address, engine, dbVersion, stale, message, settings]
       properties:
-        enabled: {type: boolean, description: OCISYNC_MALWARE_ENABLED of the builder}
-        address: {type: string, description: 'Where clamd is: OCISYNC_CLAMD_ADDRESS'}
+        enabled: {type: boolean, description: 'Scanning is on: switched on in the settings, with a clamd'}
+        configured: {type: boolean, description: 'The builder has a clamd: OCISYNC_CLAMD_ADDRESS. Without one, scanning cannot be switched on'}
+        address: {type: string, description: 'Where clamd is, as the builder was started'}
         engine: {type: string}
         dbVersion: {type: string, description: The version of the daily database}
         dbTime: {type: string, format: date-time, description: When it was published}
-        maxAgeHours: {type: integer, description: OCISYNC_MALWARE_DB_MAX_AGE}
-        stale: {type: boolean, description: Older than that}
+        stale: {type: boolean, description: Older than settings.dbMaxAgeHours}
         checkedAt: {type: string, format: date-time}
         message: {type: string, description: Why the last check failed}
+        settings: {$ref: '#/components/schemas/MalwareSettings'}
+    MalwareSettings:
+      type: object
+      required: [enabled, maxFileMB, maxLayerGB, layerTimeoutMinutes, rescanAfterHours, dbMaxAgeHours]
+      properties:
+        enabled: {type: boolean, description: Scan every image and chart of every project}
+        maxFileMB: {type: integer, minimum: 1, maximum: 4096, description: 'A larger file is skipped, never taken as clean. At most clamd''s StreamMaxLength'}
+        maxLayerGB: {type: integer, minimum: 1, maximum: 1024, description: Unpacked. The rest of a larger layer is skipped}
+        layerTimeoutMinutes: {type: integer, minimum: 1, maximum: 360}
+        rescanAfterHours: {type: integer, minimum: 0, maximum: 720, description: 'How long a result made with an older database stays current. 0: rescan at every new database'}
+        dbMaxAgeHours: {type: integer, minimum: 1, maximum: 8760, description: 'Older, the database raises a warning and a metric'}
     DecideRequest:
       type: object
       required: [action, comment]
@@ -1856,7 +1877,7 @@ components:
         policy: {$ref: '#/components/schemas/Policy'}
         signing: {type: boolean, description: Whether a signing key is active}
         signImages: {type: boolean, description: Whether images are signed at all}
-        malwareScan: {type: boolean, description: 'Whether every image and chart is scanned for malware: OCISYNC_MALWARE_ENABLED of the builder'}
+        malwareScan: {type: boolean, description: 'Whether every image and chart is scanned for malware: switched on in Platform settings, with a clamd'}
         malwareFailOpen: {type: boolean, description: 'The project''s setting: what could not be scanned completely is pushed with a warning, instead of blocked'}
     SearchResult:
       type: object
@@ -1895,7 +1916,7 @@ components:
         ldap: {type: boolean, description: OCISYNC_LDAP_ENABLED. Off, the local administrator is the only account.}
         oidc: {type: boolean, description: Not available yet}
         dependencyTrack: {type: boolean, description: Not available yet}
-        malwareScan: {type: boolean, description: OCISYNC_MALWARE_ENABLED of the builder}
+        malwareScan: {type: boolean, description: 'Malware scanning is on: switched on in Platform settings, with a clamd in the builder''s configuration'}
         builderStartedAt: {type: string, format: date-time, description: When the builder last started and reported its switches. Absent before it ever did.}
     SigningBackfill:
       type: object

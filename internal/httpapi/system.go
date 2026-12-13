@@ -22,12 +22,16 @@ func (s *server) GetSystemStatus(ctx context.Context, _ oas.GetSystemStatusReque
 	if err != nil {
 		return nil, err
 	}
+	mal, err := s.Store.MalwareSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
 	_, err = s.Store.ActiveSigningKey(ctx)
 	if err != nil && !db.IsNotFound(err) {
 		return nil, err
 	}
 	return oas.GetSystemStatus200JSONResponse{EvaluationMode: !set.SignImages, Signing: set.SignImages, SigningKeyActive: err == nil,
-		Email: set.EmailEnabled, Webhooks: set.WebhooksEnabled, Ldap: !s.Auth.Alone(), BuilderStartedAt: set.BuilderStartedAt, MalwareScan: set.MalwareEnabled}, nil
+		Email: set.EmailEnabled, Webhooks: set.WebhooksEnabled, Ldap: !s.Auth.Alone(), BuilderStartedAt: set.BuilderStartedAt, MalwareScan: mal.Enabled}, nil
 }
 
 func (s *server) toBackfill(ctx context.Context, b gen.SigningBackfill) (oas.SigningBackfill, error) {
