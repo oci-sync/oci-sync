@@ -68,12 +68,54 @@ first, and we ask for the second.
 
 ## Building and testing
 
+Go 1.27, Node 24. Node is needed to build and never to run.
+
 ```sh
-make build   # web UI (needs Node) and the Go binary
-make test    # go vet and go test; see the Makefile for the test database
+make build         # web interface and one static binary, bin/oci-sync
+make test          # needs OCISYNC_TEST_DATABASE_URL, a throwaway PostgreSQL superuser
+make e2e           # the whole platform in containers
+make e2e-local     # the same as processes, where there is no Docker
+make registries    # the push path against Zot and Distribution, in compose
+make image         # oci-sync:dev
+make alerts        # checks the alert rules with promtool
+make generate      # after changing api/openapi.yaml or internal/db/queries
 cd web && npm run check && npm test
 ```
 
-Run `make generate` after changing `api/openapi.yaml` or the SQL in
-`internal/db`. See the [README](README.md) for local development with Docker
-Compose.
+Tests use real services where the environment names them: `OCISYNC_TEST_ZOT`, `_BAO` and
+`_GLAUTH` (binaries), and `_KUBE` (a directory with `etcd`, `kube-apiserver` and
+`kubectl`). Without them those tests are skipped. For a development stack with an
+upstream registry, a directory, a mailbox and OpenBao, see
+[deploy/compose](deploy/compose/README.md#development).
+
+The API is described in [api/openapi.yaml](api/openapi.yaml), and the interface uses
+nothing else.
+
+## Documentation
+
+The documentation site is written in Markdown in [docs/content](docs/content), built
+with [Hugo](https://gohugo.io) and the [Docsy](https://www.docsy.dev) theme, and
+published to GitHub Pages: `main` as `dev`, and each `vX.Y.Z` tag as a version of its
+own. **A pull request that changes what users can see updates the documentation in the
+same pull request**: the template asks.
+
+```sh
+make docs-serve    # preview at http://localhost:1313, with Node and Go
+make docs-config   # after changing a variable in internal/config/vars.go
+make docs-check    # what CI runs: the generated reference, a strict build, lint, links
+```
+
+- **Generated, never copied.** The configuration reference is generated from
+  `internal/config/vars.go`, the table the program reads its defaults from: run
+  `make docs-config` and commit the result, or CI fails. The API reference renders
+  `api/openapi.yaml`, and the attestation reference reads its JSON schema.
+- **Examples are files.** A Compose file, Helm values, a Kyverno policy or a trust policy
+  shown in the documentation is a file under `deploy/` or `examples/`, which tests load,
+  shown with `{{< include file="deploy/..." >}}`. Link to a file of the repository
+  with `{{< repo "path" >}}`: both fail the build when the file is gone.
+- **Structure** ([Diátaxis](https://diataxis.fr)): `getting-started/` to install,
+  `guides/` to do one thing, `concepts/` to understand, `reference/` to look up,
+  `security/` for OCI Sync's own security.
+- **Diagrams** are [Mermaid](https://mermaid.js.org), in the Markdown.
+- Hugo, Docsy, Redoc and markdownlint are pinned in `docs/package-lock.json` and
+  `docs/go.mod`, and Dependabot keeps them current.

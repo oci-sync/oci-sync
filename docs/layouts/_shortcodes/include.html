@@ -1,0 +1,17 @@
+{{/* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{/* Shows a file of the repository as it is, highlighted, with a link to it:
+     {{< include file="deploy/compose/compose.yaml" >}}
+  file is its path in the repository; hugo.yaml mounts what may be included.
+  lang overrides the language, which otherwise follows the extension. A file
+  that is not there fails the build. */ -}}
+{{ $file := .Get "file" -}}
+{{ $r := resources.Get (printf "repo/%s" $file) -}}
+{{ if not $r -}}
+  {{ errorf "%s: include: %q is not in the repository, or not mounted in hugo.yaml" .Position $file -}}
+{{ else -}}
+  {{ $ext := path.Ext $file | strings.TrimPrefix "." -}}
+  {{ $lang := .Get "lang" | default (index (dict "yml" "yaml" "sh" "shell" "hcl" "hcl" "json" "json" "yaml" "yaml") $ext) | default "text" -}}
+  {{ $url := printf "%s/blob/%s/%s" site.Params.github_repo site.Params.github_branch $file -}}
+  <p class="ocisync-include"><a href="{{ $url }}"><code>{{ $file }}</code></a></p>
+  {{ highlight $r.Content $lang "" -}}
+{{ end -}}

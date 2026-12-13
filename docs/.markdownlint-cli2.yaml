@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# markdownlint for the documentation: npm run lint, in docs/.
+globs:
+  - content/**/*.md
+config:
+  default: true
+  MD013: false # prose is wrapped by hand, and tables and commands are not
+  MD033: false # the verify-release marker is an HTML comment
+  MD024: {siblings_only: true}
+  MD060: false # tables keep the repository's compact style

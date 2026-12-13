@@ -135,10 +135,10 @@ UPDATE vuln_feeds SET enabled = false WHERE name = 'kev';
 	}
 }
 
-// Every metric is explained, every alert uses metrics that exist, and the README
-// lists them all.
+// Every metric is explained, every alert uses metrics that exist, and the
+// metrics reference lists them all.
 func TestDocumented(t *testing.T) {
-	readme, err := os.ReadFile("../../README.md")
+	readme, err := os.ReadFile("../../docs/content/reference/metrics.md")
 	if err != nil {
 		t.Fatal(err)
 	}

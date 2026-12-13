@@ -376,7 +376,7 @@ func (w *world) trivyVEX(repo, dg string) []string {
 	return out
 }
 
-// clis verifies an attestation with the commands the README documents, when
+// clis verifies an attestation with the commands the documentation gives, when
 // OCISYNC_TEST_NOTATION and OCISYNC_TEST_COSIGN name them.
 func (w *world) clis(repo, digest, manifest, cn, chain, predicateType string) {
 	w.t.Helper()

@@ -1,0 +1,215 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# The documentation site, docs/ (see CONTRIBUTING.md).
+#
+# On a pull request that touches the documentation, the configuration, or what
+# the documentation includes: the generated configuration reference is
+# committed, the site builds without an error or a warning, the Markdown is
+# clean, and every link, internal and external, works.
+#
+# On main, and on every vX.Y.Z tag, it then publishes the site to the gh-pages
+# branch, one folder per version: main replaces dev/, a tag adds vX.Y.Z/, which
+# nothing changes afterwards, and latest/ is a copy of the newest release (of
+# dev until there is one), the address to link to from outside. versions.json at
+# the root lists the versions, for the version menu of every version, and the
+# root redirects to latest/.
+# GitHub Pages must serve the gh-pages branch, from its root (Settings → Pages).
+# The site's address is https://<owner>.github.io/<repository>/, unless the
+# repository variable DOCS_URL names another, such as a custom domain.
+name: Docs
+
+on:
+  pull_request:
+    paths:
+      - docs/**
+      - internal/config/**
+      - api/openapi.yaml
+      - deploy/**
+      - examples/**
+      - SECURITY.md
+      - README.md
+      - CONTRIBUTING.md
+      - Makefile
+      - .github/workflows/docs.yml
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+
+      # Hugo, Dart Sass, Redoc and markdownlint, at the versions of the lockfile.
+      - name: Install the site's tools
+        run: cd docs && npm ci
+
+      - name: Check that the configuration reference is up to date
+        run: |
+          make docs-config
+          if ! git diff --exit-code -- docs/content/reference/configuration.md; then
+            echo "::error file=docs/content/reference/configuration.md::run make docs-config and commit the result"; exit 1
+          fi
+
+      - name: Build the site, failing on any warning
+        run: cd docs && npm run hugo -- --panicOnWarning --printPathWarnings --printI18nWarnings --baseURL / --destination public
+
+      - name: Lint the Markdown
+        run: cd docs && npm run lint
+
+      - name: Check every link
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          args: --no-progress --config docs/lychee.toml --root-dir ${{ github.workspace }}/docs/public 'docs/public/**/*.html'
+          jobSummary: true
+
+  publish:
+    needs: check
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # the gh-pages branch
+    # One at a time, never cancelled: each adds its folder to the same branch.
+    concurrency:
+      group: docs-pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+
+      - name: Install the site's tools
+        run: cd docs && npm ci
+
+      - name: Name the version
+        env:
+          DOCS_URL: ${{ vars.DOCS_URL }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            if ! [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::$GITHUB_REF_NAME is not a vX.Y.Z tag"; exit 1
+            fi
+            version="$GITHUB_REF_NAME"
+          else
+            version=dev
+          fi
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          repo="${GITHUB_REPOSITORY#*/}"
+          if [[ -n "$DOCS_URL" ]]; then
+            root="${DOCS_URL%/}/"
+          elif [[ "${repo,,}" == "$owner.github.io" ]]; then
+            root="https://$owner.github.io/"
+          else
+            root="https://$owner.github.io/$repo/"
+          fi
+          {
+            echo "VERSION=$version"
+            echo "ROOT=$root"
+          } >> "$GITHUB_ENV"
+
+      - name: Fetch the published versions
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          pages="$RUNNER_TEMP/pages"
+          url="https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git"
+          if git ls-remote --exit-code --heads "$url" gh-pages > /dev/null; then
+            git clone --quiet --depth 1 --branch gh-pages "$url" "$pages"
+          else
+            git init --quiet -b gh-pages "$pages"
+            git -C "$pages" remote add origin "$url"
+          fi
+          # latest/ is a copy of the newest release, or of dev until there is one,
+          # so that links from outside never name a version. A patch of an older
+          # minor version leaves it as it is.
+          newest=$( { find "$pages" -mindepth 1 -maxdepth 1 -type d -name 'v*' -printf '%f\n'; echo "$VERSION"; } |
+            grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -rV | head -n 1 || true)
+          echo "LATEST=${newest:-dev}" >> "$GITHUB_ENV"
+
+      # HUGOxPARAMSx...: x separates the keys, since the names have underscores.
+      - name: Build the site
+        run: |
+          set -euo pipefail
+          cd docs
+          build() {
+            HUGOxPARAMSxVERSION="$VERSION" \
+            HUGOxPARAMSxDOCSROOT="$ROOT" \
+            HUGOxPARAMSxGITHUB_REPO="https://github.com/$GITHUB_REPOSITORY" \
+            HUGOxPARAMSxGITHUB_BRANCH="$GITHUB_REF_NAME" \
+              npm run hugo -- --minify --panicOnWarning --baseURL "$ROOT$1/" --destination "$RUNNER_TEMP/site/$1"
+          }
+          build "$VERSION"
+          if [[ "$LATEST" == "$VERSION" ]]; then
+            build latest
+          fi
+
+      - name: Publish it to gh-pages
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/pages"
+          for dir in "$RUNNER_TEMP"/site/*/; do
+            name=$(basename "$dir")
+            rm -rf "$name"
+            cp -R "$dir" "$name"
+          done
+          touch .nojekyll
+
+          # dev, then the releases, newest first. latest/ is not listed: it is a copy.
+          releases=$(find . -mindepth 1 -maxdepth 1 -type d -name 'v*' -printf '%f\n' |
+            grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -rV || true)
+          latest=$(head -n 1 <<< "$releases")
+          versions=$(if [[ -d dev ]]; then echo dev; fi; printf '%s\n' "$releases")
+          jq -n --arg latest "$latest" --arg versions "$versions" \
+            '{latest: (if $latest == "" then null else $latest end), versions: ($versions | split("\n") | map(select(. != "")))}' \
+            > versions.json
+          cat > index.html <<EOF
+          <!doctype html>
+          <meta charset="utf-8">
+          <title>OCI Sync documentation</title>
+          <meta http-equiv="refresh" content="0; url=latest/">
+          <link rel="canonical" href="${ROOT}latest/">
+          <p><a href="latest/">OCI Sync documentation</a></p>
+          EOF
+          cat versions.json
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Nothing changed"; exit 0
+          fi
+          git commit --quiet -m "Documentation $VERSION, from $GITHUB_SHA"
+          git push --quiet origin gh-pages

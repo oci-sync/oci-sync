@@ -1,0 +1,19 @@
+{
+  "name": "oci-sync-docs",
+  "description": "The OCI Sync documentation site: Hugo and Docsy, and the tools that check it.",
+  "license": "Apache-2.0",
+  "private": true,
+  "workspaces": [
+    "packages/hugoautogen"
+  ],
+  "scripts": {
+    "hugo": "hugo",
+    "lint": "markdownlint-cli2"
+  },
+  "devDependencies": {
+    "hugo-extended": "0.172.1",
+    "markdownlint-cli2": "0.24.2",
+    "redoc": "2.5.4",
+    "sass-embedded": "1.108.2"
+  }
+}

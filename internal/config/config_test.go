@@ -3,39 +3,131 @@
 package config
 
 import (
+	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 )
 
-// Every setting is in the README, and the README has no setting that nothing reads.
-func TestDocumented(t *testing.T) {
-	src, err := os.ReadFile("config.go")
-	if err != nil {
-		t.Fatal(err)
+// Load reads every variable of Vars and no other, and every other place that
+// reads one is in the table too: the configuration reference is made from it.
+func TestVarsAreRead(t *testing.T) {
+	known := map[string]Var{}
+	for _, v := range Vars {
+		if _, dup := known[v.Name]; dup {
+			t.Errorf("OCISYNC_%s is twice in Vars", v.Name)
+		}
+		known[v.Name] = v
 	}
-	readme, err := os.ReadFile("../../README.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	known := map[string]bool{"DATABASE_URL": true, "APP_PASSWORD": true}
-	for _, m := range regexp.MustCompile(`(?:\bg|\bon|size|pem)\("([A-Z0-9_]+)"`).FindAllStringSubmatch(string(src), -1) {
-		known[m[1]] = true
-	}
-	if len(known) < 60 {
-		t.Fatalf("only %d settings found", len(known))
-	}
-	for n := range known {
-		if !strings.Contains(string(readme), "`OCISYNC_"+n+"`") {
-			t.Errorf("OCISYNC_%s is not in the README", n)
+	read := map[string]bool{}
+	name := regexp.MustCompile(`OCISYNC_([A-Z][A-Z0-9_]*[A-Z0-9])\b`) // not a prefix, as in "OCISYNC_LDAP_%s"
+	for _, dir := range []string{".", "../../cmd/oci-sync", "../../cmd/oci-sync-p11", "../auth"} {
+		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range files {
+			if strings.HasSuffix(f, "_test.go") || strings.HasSuffix(f, "vars.go") {
+				continue
+			}
+			b, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range name.FindAllStringSubmatch(string(b), -1) {
+				read[m[1]] = true
+			}
+			if f == "config.go" {
+				for _, m := range regexp.MustCompile(`\b(?:g|on|size|pem|set)\("([A-Z0-9_]+)"\)`).FindAllStringSubmatch(string(b), -1) {
+					read[m[1]] = true
+				}
+				for _, list := range regexp.MustCompile(`(?s)\[\]string\{(.*?)\}`).FindAllStringSubmatch(string(b), -1) {
+					for _, m := range regexp.MustCompile(`"([A-Z][A-Z0-9_]+)"`).FindAllStringSubmatch(list[1], -1) {
+						read[m[1]] = true
+					}
+				}
+			}
 		}
 	}
-	for _, m := range regexp.MustCompile("OCISYNC_([A-Z0-9_]+)").FindAllStringSubmatch(string(readme), -1) {
-		n := m[1]
-		if !known[n] && !strings.HasPrefix(n, "TEST_") && !strings.HasPrefix(n, "P11_") && n != "X" && n != "X_FILE" {
+	if len(read) < 80 {
+		t.Fatalf("only %d variables found", len(read))
+	}
+	for n := range read {
+		if _, ok := known[n]; !ok {
+			if _, ok := known[strings.TrimSuffix(n, "_FILE")]; !ok {
+				t.Errorf("OCISYNC_%s is read, but not in Vars", n)
+			}
+		}
+	}
+	for n := range known {
+		if !read[n] {
 			t.Errorf("nothing reads OCISYNC_%s", n)
+		}
+	}
+}
+
+// Each variable is explained, and links only to pages that exist.
+func TestVarsDocumented(t *testing.T) {
+	names := map[string]bool{}
+	for _, v := range Vars {
+		names[v.Name] = true
+	}
+	for _, v := range Vars {
+		if !strings.HasSuffix(v.Doc, ".") || v.Type == "" || !slices.Contains([]string{API, Builder, Both, Migrate, Sidecar}, v.Role) {
+			t.Errorf("%+v", v)
+		}
+		if v.Switch != "" && !names[v.Switch] {
+			t.Errorf("OCISYNC_%s: no switch %s", v.Name, v.Switch)
+		}
+		if v.See != nil {
+			page, _, _ := strings.Cut(v.See.Page, "#")
+			_, err1 := os.Stat("../../docs/content" + page + ".md")
+			_, err2 := os.Stat("../../docs/content" + page + "/_index.md")
+			if err1 != nil && err2 != nil {
+				t.Errorf("OCISYNC_%s: no page %s", v.Name, v.See.Page)
+			}
+		}
+	}
+}
+
+// The documentation names no variable that nothing reads.
+func TestDocsNameKnownVariables(t *testing.T) {
+	known := map[string]bool{}
+	for _, v := range Vars {
+		known[v.Name] = true
+	}
+	docs := []string{"../../README.md", "../../SECURITY.md", "../../CONTRIBUTING.md", "../../deploy/compose/README.md", "../../deploy/helm/oci-sync/README.md"}
+	err := filepath.WalkDir("../../docs/content", func(p string, d fs.DirEntry, err error) error {
+		if err == nil && strings.HasSuffix(p, ".md") {
+			docs = append(docs, p)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(docs) < 20 {
+		t.Fatalf("only %d pages", len(docs))
+	}
+	for _, p := range docs {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range regexp.MustCompile("OCISYNC_([A-Z0-9_]+)").FindAllStringSubmatch(string(b), -1) {
+			n := m[1]
+			if strings.HasSuffix(n, "_") { // a prefix, such as OCISYNC_FEED_*
+				if !slices.ContainsFunc(Vars, func(v Var) bool { return strings.HasPrefix(v.Name, n) }) {
+					t.Errorf("%s: nothing reads OCISYNC_%s*", p, n)
+				}
+				continue
+			}
+			if !known[n] && !known[strings.TrimSuffix(n, "_FILE")] && !strings.HasPrefix(n, "TEST_") && n != "X" && n != "X_FILE" {
+				t.Errorf("%s: nothing reads OCISYNC_%s", p, n)
+			}
 		}
 	}
 }

@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# The documentation site: Hugo, with the Docsy theme as a Hugo module, pinned in
+# go.mod. `make docs-serve` previews it. .github/workflows/docs.yml publishes it
+# to GitHub Pages, one folder per version, and sets these, the params through
+# HUGOxPARAMSx<NAME> variables (x separates the keys, as the names have underscores):
+#   baseURL                  that version's folder
+#   params.version           dev, or the release, such as v1.2.0
+#   params.docsroot          the folder above, whose versions.json lists them all
+#   params.github_repo       the repository it was built from
+#   params.github_branch     main, or the release's tag, for links to the repository
+
+baseURL: http://localhost:1313/
+title: OCI Sync
+languageCode: en-us
+enableRobotsTXT: true
+disableKinds: [taxonomy, term]
+
+# Every page is a documentation page, with the sidebar; the API reference has its
+# own layout (layouts/redoc).
+cascade:
+  - type: docs
+
+module:
+  hugoVersion:
+    extended: true
+    min: 0.160.1
+  imports:
+    - path: github.com/docsy/docsy/theme
+  mounts:
+    - {source: content, target: content}
+    - {source: layouts, target: layouts}
+    - {source: assets, target: assets}
+    - {source: static, target: static}
+    # Published as they are.
+    - {source: attestation, target: static/attestation}
+    - {source: ../api/openapi.yaml, target: static/api/openapi.yaml}
+    - {source: node_modules/redoc/bundles/redoc.standalone.js, target: static/vendor/redoc/redoc.standalone.js}
+    # Files of the repository that pages include or link to, by their path in it:
+    # the include and repo shortcodes read them here, so that an example in the
+    # documentation is the file that CI tests, and a link to one that is gone
+    # fails the build.
+    - {source: ../deploy, target: assets/repo/deploy}
+    - {source: ../examples, target: assets/repo/examples}
+    - {source: ../security, target: assets/repo/security}
+    - {source: ../api, target: assets/repo/api}
+    - {source: attestation, target: assets/repo/docs/attestation}
+    - {source: design.md, target: assets/repo/docs/design.md}
+    - {source: ../SECURITY.md, target: assets/repo/SECURITY.md}
+    - {source: ../CONTRIBUTING.md, target: assets/repo/CONTRIBUTING.md}
+
+markup:
+  goldmark:
+    renderer:
+      unsafe: false
+  highlight:
+    style: tango
+    noClasses: false
+
+outputs:
+  home: [HTML]
+  section: [HTML]
+  page: [HTML]
+
+params:
+  description: Keep your registry. Prove that every image passed your rules.
+  version: dev
+  version_menu: dev
+  docsroot: ""
+  # Docsy shows its version menu only with a list; layouts/_partials/
+  # navbar-version-selector.html fills it from versions.json instead.
+  versions:
+    - version: current
+  github_repo: https://github.com/oci-sync/oci-sync
+  github_subdir: docs
+  github_branch: main
+  offlineSearch: true
+  copyright:
+    authors: The OCI Sync Authors | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0)
+    from_year: 2026
+  ui:
+    navbar_logo: false
+    breadcrumb_disable: false
+    sidebar_menu_compact: true
+    sidebar_menu_foldable: true
+    showLightDarkModeMenu: true
+    feedback:
+      enable: false
+    readingtime:
+      enable: false
+  links:
+    developer:
+      - name: GitHub
+        url: https://github.com/oci-sync/oci-sync
+        icon: fab fa-github
+        desc: The code, issues and releases
+
+menus:
+  main:
+    - {name: Getting started, pageRef: /getting-started, weight: 10}
+    - {name: Guides, pageRef: /guides, weight: 20}
+    - {name: Concepts, pageRef: /concepts, weight: 30}
+    - {name: Reference, pageRef: /reference, weight: 40}
+    - {name: Security, pageRef: /security, weight: 50}

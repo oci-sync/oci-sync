@@ -33,7 +33,7 @@ runs:
         done <<<"$REFERENCES"
 
     # With the exact identity of this run. The release workflow then runs the
-    # commands that README.md and SECURITY.md give users.
+    # commands that SECURITY.md and the documentation give users.
     - name: Verify the signatures
       shell: bash
       env:

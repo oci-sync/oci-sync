@@ -26,7 +26,7 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: Signing key {{ $labels.key }} expires in {{ $value | humanizeDuration }}
-          description: Add a new key, let the cluster trust it, then activate it. See "Key rotation" in the README.
+          description: Add a new key, let the cluster trust it, then activate it. See "Key rotation" in the documentation.
       - alert: OCISyncSigningKeyExpired
         expr: ocisync_signing_key_expiry_seconds{state="active"} <= 7 * 86400 unless on () ocisync_signing_enabled == 0
         labels: {severity: critical}

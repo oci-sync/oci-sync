@@ -208,7 +208,7 @@ func clis(t *testing.T, tlsCert []byte, notationBin, cosignBin, name string, img
 	}
 	if notationBin != "" {
 		write(".config/notation/truststore/x509/ca/company/root.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: root}))
-		// What the README documents for admitted images.
+		// What the documentation gives for admitted images.
 		write(".config/notation/trustpolicy.json", []byte(`{"version":"1.0","trustPolicies":[{"name":"admitted","registryScopes":["*"],
 			"signatureVerification":{"level":"strict"},"trustStores":["ca:company"],"trustedIdentities":["*"]}]}`))
 		run(notationBin, "verify", name+"@"+got.Statement)

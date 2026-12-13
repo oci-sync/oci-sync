@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# Signing with an HSM, added to the values of an installation. The HSM's
+# PKCS#11 library needs cgo, so a sidecar built from the same Dockerfile
+# (docker build --target oci-sync-p11 .) loads it; the builder talks to it over
+# a socket only their own user can open. The image volume needs a Kubernetes
+# that has image volumes enabled; any other volume with the library does as well.
+signing:
+  enabled: true
+  pkcs11:
+    enabled: true
+    image: registry.internal/platform/oci-sync-p11@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    module: /opt/hsm/lib/libpkcs11.so
+    pinSecret: oci-sync-hsm # key PIN
+    extraVolumes: [{name: hsm, image: {reference: "registry.internal/platform/hsm-client@sha256:0000000000000000000000000000000000000000000000000000000000000000"}}]
+    extraVolumeMounts: [{name: hsm, mountPath: /opt/hsm, readOnly: true}]

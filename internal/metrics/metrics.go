@@ -17,7 +17,7 @@ type collector struct {
 	desc  map[string]*prometheus.Desc
 }
 
-// help says what each metric means. The README lists them.
+// help says what each metric means. docs/content/reference/metrics.md lists them.
 var help = map[string]string{
 	"cache_used_bytes": "Bytes in the builder cache.", "cache_quota_bytes": "Configured cache quota.", "cache_images": "Images in the cache.", "cache_layers": "Layers in the cache.",
 	"cache_oldest_seconds": "Age of the oldest cached image.", "cache_hits_total": "Layers found in the cache.", "cache_misses_total": "Layers that were downloaded.", "cache_saved_bytes_total": "Bytes not downloaded again.",

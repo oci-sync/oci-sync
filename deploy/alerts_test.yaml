@@ -72,8 +72,8 @@ tests:
       - eval_time: 2d
         alertname: OCISyncSigningKeyExpiring
         exp_alerts:
-          - {exp_labels: {severity: warning, key: k, state: active}, exp_annotations: {summary: Signing key k expires in 5d 0h 0m 0s, description: 'Add a new key, let the cluster trust it, then activate it. See "Key rotation" in the README.'}}
-          - {exp_labels: {severity: warning, key: n, state: staged}, exp_annotations: {summary: Signing key n expires in 50d 0h 0m 0s, description: 'Add a new key, let the cluster trust it, then activate it. See "Key rotation" in the README.'}}
+          - {exp_labels: {severity: warning, key: k, state: active}, exp_annotations: {summary: Signing key k expires in 5d 0h 0m 0s, description: 'Add a new key, let the cluster trust it, then activate it. See "Key rotation" in the documentation.'}}
+          - {exp_labels: {severity: warning, key: n, state: staged}, exp_annotations: {summary: Signing key n expires in 50d 0h 0m 0s, description: 'Add a new key, let the cluster trust it, then activate it. See "Key rotation" in the documentation.'}}
       - eval_time: 2d
         alertname: OCISyncSigningKeyExpired
         exp_alerts: [{exp_labels: {severity: critical, key: k, state: active}, exp_annotations: {summary: The active signing key k expires within a week or has expired}}]

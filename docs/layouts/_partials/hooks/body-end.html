@@ -1,0 +1,44 @@
+{{/* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{/* Fills the version menu and, on an older release, the banner, from
+  versions.json: {"latest": "v1.2.0", "versions": ["dev", "v1.2.0", "v1.1.3", ...]}.
+  A version links to the same page in that version. Locally there is no
+  versions.json, and the menu shows only this one. */ -}}
+<script>
+(function () {
+  var menu = document.getElementById('ocisync-versions');
+  if (!menu || !menu.dataset.docsRoot) return;
+  var root = menu.dataset.docsRoot.replace(/\/?$/, '/');
+  var current = menu.dataset.version;
+  var home = menu.dataset.home;
+  var page = location.pathname.indexOf(home) === 0 ? location.pathname.slice(home.length) : '';
+  fetch(root + 'versions.json').then(function (r) {
+    return r.ok ? r.json() : null;
+  }).then(function (data) {
+    if (!data || !Array.isArray(data.versions)) return;
+    var list = menu.querySelector('.dropdown-menu');
+    list.textContent = '';
+    data.versions.forEach(function (v) {
+      var item = document.createElement('li');
+      var a = document.createElement(v === current ? 'span' : 'a');
+      a.className = 'dropdown-item' + (v === current ? ' active' : '');
+      a.textContent = v === data.latest ? v + ' (latest)' : v;
+      if (v === current) a.setAttribute('aria-current', 'page');
+      else a.href = root + v + '/' + page;
+      item.appendChild(a);
+      list.appendChild(item);
+    });
+    var banner = document.getElementById('ocisync-version-banner');
+    if (banner && data.latest && current !== data.latest) {
+      var p = document.createElement('p');
+      var link = document.createElement('a');
+      link.href = root + data.latest + '/' + page;
+      link.textContent = data.latest;
+      p.append(current === 'dev'
+        ? 'This is the documentation of the development version, from main. The latest release is '
+        : 'This is the documentation of ' + current + '. The latest release is ', link, '.');
+      banner.appendChild(p);
+      banner.hidden = false;
+    }
+  }).catch(function () {});
+})();
+</script>

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"ocisync/internal/config"
+
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
@@ -262,16 +264,9 @@ func TestSecrets(t *testing.T) {
 
 // Every variable the chart sets is one the program reads.
 func TestEnvironment(t *testing.T) {
-	src, err := os.ReadFile("../internal/config/config.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	known := map[string]bool{"DATABASE_URL": true}
-	for _, m := range regexp.MustCompile(`(?:g|\bon|size|pem)\("([A-Z0-9_]+)"`).FindAllStringSubmatch(string(src), -1) {
-		known[m[1]] = true
-	}
-	if len(known) < 60 {
-		t.Fatalf("only %d settings found", len(known))
+	known := map[string]bool{}
+	for _, v := range config.Vars {
+		known[v.Name] = true
 	}
 	r := load(t, everything)
 	for n, p := range r.pods() {
@@ -593,32 +588,18 @@ func TestOptions(t *testing.T) {
 	}
 }
 
-// What the README tells people to write must work.
-func TestReadme(t *testing.T) {
-	readme, err := os.ReadFile("../README.md")
+// The Helm installation page creates the Secrets the chart expects, and shows
+// the values that TestHelmExamples renders.
+func TestHelmGuide(t *testing.T) {
+	page, err := os.ReadFile("../docs/content/getting-started/helm.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	blocks := regexp.MustCompile("(?s)```yaml\n(.*?)```").FindAllStringSubmatch(string(readme), -1)
-	if len(blocks) != 2 {
-		t.Fatalf("%d examples", len(blocks))
-	}
-	main := strings.Replace(blocks[0][1], `"sha256:..."`, `"sha256:`+strings.Repeat("a", 64)+`"`, 1)
-	r := load(t, main)
-	var env []string
-	for _, e := range r.bld.Spec.Template.Spec.Containers[0].Env {
-		env = append(env, e.Name+"="+e.Value)
-	}
-	for _, want := range []string{"OCISYNC_SIGN_VAULT_TOKEN_PATH=/vault/secrets/token", "OCISYNC_SIGN_VAULT_CA_FILE=/etc/oci-sync/ca/vault.pem", "OCISYNC_PROXY_URL=http://proxy.corp.example:3128", "OCISYNC_REGISTRY_CA_FILE=/etc/oci-sync/ca/registry.pem"} {
-		if !slices.Contains(env, want) {
-			t.Errorf("%s is missing from %v", want, env)
-		}
-	}
-	load(t, base+blocks[1][1])
-	// Secrets have the keys and names that the chart expects.
-	for _, s := range []string{"oci-sync-migrate --from-literal=DATABASE_URL", "oci-sync-api --from-literal=DATABASE_URL", "--from-literal=LDAP_BIND_PASSWORD=", "--from-literal=HPKE_PUBLIC_KEY=", "oci-sync-builder --from-literal=DATABASE_URL", "--from-literal=REGISTRY_USER=", "--from-literal=REGISTRY_PASSWORD=", "--from-literal=HPKE_PRIVATE_KEY="} {
-		if !strings.Contains(string(readme), s) {
-			t.Errorf("the README does not create %s", s)
+	for _, s := range []string{`include file="deploy/helm/examples/production.yaml"`, `include file="deploy/helm/oci-sync/values-minimal.yaml"`,
+		"oci-sync-migrate --from-literal=DATABASE_URL", "oci-sync-api --from-literal=DATABASE_URL", "--from-literal=LDAP_BIND_PASSWORD=", "--from-literal=HPKE_PUBLIC_KEY=",
+		"oci-sync-builder --from-literal=DATABASE_URL", "--from-literal=REGISTRY_USER=", "--from-literal=REGISTRY_PASSWORD=", "--from-literal=HPKE_PRIVATE_KEY="} {
+		if !strings.Contains(string(page), s) {
+			t.Errorf("the Helm installation page lacks %s", s)
 		}
 	}
 }
@@ -653,7 +634,7 @@ func TestLinks(t *testing.T) {
 		}
 		return out
 	}
-	for _, p := range []string{"../README.md", "../SECURITY.md", "../examples/README.md", "../docs/design.md", "compose/README.md", "helm/oci-sync/README.md"} {
+	for _, p := range []string{"../README.md", "../SECURITY.md", "../CONTRIBUTING.md", "../examples/README.md", "../docs/design.md", "compose/README.md", "helm/oci-sync/README.md"} {
 		b, err := os.ReadFile(p)
 		if err != nil {
 			t.Fatal(err)

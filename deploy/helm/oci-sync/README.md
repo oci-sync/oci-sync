@@ -43,9 +43,9 @@ Every switch to a service outside is off in `values-minimal.yaml`: `signing.enab
 `auth.ldap.enabled`, `notifications.email.enabled`, `notifications.webhook.enabled`, and
 the reserved `auth.oidc.enabled` and `dependencyTrack.enabled`. So images are admitted
 unsigned, and the interface says so. Each switch, and what it needs, is in
-[the README](../../../README.md#switches); turning signing on later needs no migration,
+[Switches](https://oci-sync.github.io/oci-sync/latest/concepts/switches/); turning signing on later needs no migration,
 only `signing.enabled`, a key service and a backfill
-([how](../../../README.md#without-signing)). With your own PostgreSQL instead of the
+([how](https://oci-sync.github.io/oci-sync/latest/guides/signing-backfill/)). With your own PostgreSQL instead of the
 quickstart's, change the two places its comments name.
 
 The builder first downloads about 4 GB of vulnerability databases; the first scan waits
@@ -53,7 +53,7 @@ for them. `quickstart.sh down` removes everything but the builder's volume.
 
 ## Installing
 
-For a real cluster, [the README's installation](../../../README.md#install) has every
+For a real cluster, [Install with Helm](https://oci-sync.github.io/oci-sync/latest/getting-started/helm/) has every
 step: the database roles, the image, the Secrets, the values and the first sign-in. The
 least the chart needs, with Secrets of the default names (`oci-sync-migrate`,
 `oci-sync-api`, `oci-sync-builder`, and `oci-sync-tls` for TLS):
@@ -95,7 +95,7 @@ are refused before anything is installed. Values of earlier versions: `ldap` is 
 | NetworkPolicy, one each | what each may talk to: its destinations in `networkPolicy`, DNS, and nothing else. The API and the builder never talk to each other |
 | Service, ServiceAccounts | the API's service; no account token is mounted |
 | Ingress, PodMonitor, PrometheusRule | when enabled |
-| StatefulSet and Service `<release>-clamav` | with `malwareScan.clamav.deploy`: clamd and freshclam, with a volume for the signatures. Only the builder may reach it. See [Malware scanning](../../../README.md#malware-scanning) |
+| StatefulSet and Service `<release>-clamav` | with `malwareScan.clamav.deploy`: clamd and freshclam, with a volume for the signatures. Only the builder may reach it. See [Malware scanning](https://oci-sync.github.io/oci-sync/latest/guides/malware-scanning/) |
 
 Every pod of OCI Sync meets the *restricted* Pod Security standard: it runs as user
 65532, never as root, with a read-only root filesystem, no capabilities and the runtime's

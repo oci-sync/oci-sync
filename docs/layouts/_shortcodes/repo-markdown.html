@@ -1,0 +1,16 @@
+{{/* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{/* Renders a Markdown file of the repository, such as SECURITY.md, without its
+  title, which is the page's: {{< repo-markdown "SECURITY.md" >}}. Its relative
+  links lead to the repository, at this version. */ -}}
+{{ $file := .Get 0 -}}
+{{ $r := resources.Get (printf "repo/%s" $file) -}}
+{{ if not $r -}}
+  {{ errorf "%s: repo-markdown: %q is not in the repository, or not mounted in hugo.yaml" .Position $file -}}
+{{ else -}}
+  {{ $dir := path.Dir $file | strings.TrimPrefix "." -}}
+  {{ $base := printf "%s/blob/%s/%s" site.Params.github_repo site.Params.github_branch (cond (eq $dir "") "" (printf "%s/" $dir)) -}}
+  {{ $md := replaceRE `(?m)\A# .*\n` "" $r.Content -}}
+  {{ $md = replaceRE `\]\(([^)#:]+)\)` (printf "](%s$1)" $base) $md -}}
+  {{ $md = replaceRE `\]\(([^)#:]+)(#[^)]*)\)` (printf "](%s$1$2)" $base) $md -}}
+  {{ $.Page.RenderString (dict "display" "block") $md -}}
+{{ end -}}

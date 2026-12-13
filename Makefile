@@ -2,7 +2,7 @@ export CGO_ENABLED = 0
 # What attestations say issued them.
 VERSION ?= dev
 
-.PHONY: build web generate test linkcheck image e2e e2e-local registries alerts
+.PHONY: build web generate test linkcheck image e2e e2e-local registries alerts docs-config docs-deps docs-serve docs-check
 build: web
 	$(MAKE) binary
 
@@ -54,3 +54,25 @@ alerts:
 linkcheck:
 	go build -trimpath -tags linkcheck -ldflags='-s -w' -o bin/linkcheck ./internal/linkcheck/cmd
 	./bin/linkcheck
+
+# The documentation site, docs/: Hugo and Docsy, pinned in docs/package-lock.json
+# and docs/go.mod. Needs Node and Go. See CONTRIBUTING.md.
+
+# The configuration reference, made from internal/config/vars.go.
+docs-config:
+	go run ./internal/config/docgen docs/content/reference/configuration.md
+
+docs-deps:
+	cd docs && npm ci
+
+# A preview at http://localhost:1313, rebuilt at every change.
+docs-serve: docs-deps docs-config
+	cd docs && npm run hugo -- server
+
+# What CI checks: the generated reference is committed, the site builds without
+# an error or a warning, the Markdown is clean, and every link works (needs lychee).
+docs-check: docs-deps docs-config
+	git diff --exit-code -- docs/content/reference/configuration.md
+	cd docs && npm run hugo -- --cleanDestinationDir --panicOnWarning --printPathWarnings --printI18nWarnings --baseURL / --destination public
+	cd docs && npm run lint
+	lychee --no-progress --config docs/lychee.toml --root-dir "$(CURDIR)/docs/public" 'docs/public/**/*.html'

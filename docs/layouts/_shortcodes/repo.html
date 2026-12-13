@@ -1,0 +1,15 @@
+{{/* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{/* Links to a file or directory of the repository, at this version:
+     {{< repo "deploy/verify/kyverno/" >}}, or {{< repo "SECURITY.md" "the policy" >}}
+  A directory ends with a slash. hugo.yaml mounts what may be linked; one that is
+  not there fails the build. */ -}}
+{{ $path := .Get 0 -}}
+{{ $text := .Get 1 -}}
+{{ $isDir := strings.HasSuffix $path "/" -}}
+{{ $found := cond $isDir (gt (len (resources.Match (printf "repo/%s**" $path))) 0) (resources.Get (printf "repo/%s" $path)) -}}
+{{ if not $found -}}
+  {{ errorf "%s: repo: %q is not in the repository, or not mounted in hugo.yaml" .Position $path -}}
+{{ end -}}
+{{ $url := printf "%s/%s/%s/%s" site.Params.github_repo (cond $isDir "tree" "blob") site.Params.github_branch (strings.TrimSuffix "/" $path) -}}
+<a href="{{ $url }}">{{ with $text }}{{ . }}{{ else }}<code>{{ $path }}</code>{{ end }}</a>
+{{- /* no trailing newline */ -}}

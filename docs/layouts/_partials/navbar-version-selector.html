@@ -1,0 +1,16 @@
+{{/* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{/* The version menu. Each version is built on its own, so it cannot know the
+  versions published after it: hooks/body-end.html fills the menu from the
+  versions.json that the docs workflow keeps next to the versions' folders. */ -}}
+{{ $version := .Site.Params.version -}}
+<div class="td-version-menu dropdown" id="ocisync-versions"
+  data-docs-root="{{ .Site.Params.docsroot }}" data-version="{{ $version }}"
+  data-home="{{ .Site.Home.RelPermalink }}">
+  <a class="nav-link dropdown-toggle td-version-menu__title" href="#" role="button"
+    data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+    <span class="td-version-menu__title-text">{{ $version }}</span>
+  </a>
+  <ul class="dropdown-menu">
+    <li><span class="dropdown-item active" aria-current="page">{{ $version }}</span></li>
+  </ul>
+</div>

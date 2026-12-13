@@ -1,0 +1,5 @@
+{{/* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{/* Links to a file this site publishes, such as the attestation's schema, in
+  this version's folder: {{< site-link path="attestation/admission-v1.schema.json" text="the schema" >}} */ -}}
+<a href="{{ (.Get "path") | relURL }}">{{ .Get "text" | default (.Get "path") }}</a>
+{{- /* no trailing newline */ -}}

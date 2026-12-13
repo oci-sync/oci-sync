@@ -1,0 +1,10 @@
+{{/* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{ define "main" -}}
+<div class="container-fluid py-3">
+  <h1>{{ .Title }}</h1>
+  {{ .Content }}
+</div>
+<redoc spec-url="{{ "api/openapi.yaml" | relURL }}" hide-hostname="true" native-scrollbars="true"
+  scroll-y-offset=".js-navbar-scroll" path-in-middle-panel="true"></redoc>
+<script src="{{ "vendor/redoc/redoc.standalone.js" | relURL }}"></script>
+{{ end -}}

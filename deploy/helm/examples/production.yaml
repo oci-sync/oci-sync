@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# Values for a production installation: a directory, signing with Vault or
+# OpenBao, the corporate proxy and CA, and NetworkPolicies that name each
+# destination. The documentation's Helm installation shows this file; tests
+# render the chart with it. Every value is explained in ../oci-sync/values.yaml.
+
+# image: {repository: registry.internal/platform/oci-sync, digest: "sha256:..."} # only for a copy of the image
+registryHost: registry.internal
+proxy: {url: "http://proxy.corp.example:3128"}
+ca: {configMap: corp-ca, registry: registry.pem, ldap: ldap.pem, signVault: vault.pem}
+auth:
+  admin: {username: breakglass} # the local account, for when the directory fails
+  ldap:
+    enabled: true
+    url: ldaps://ldap.corp.example
+    bindDN: cn=oci-sync,ou=services,dc=corp,dc=example
+    baseDN: ou=people,dc=corp,dc=example
+api: {secretKeys: [DATABASE_URL, LDAP_BIND_PASSWORD, HPKE_PUBLIC_KEY, ADMIN_PASSWORD]}
+signing:
+  enabled: true
+  vault: {addr: "https://vault.corp.example:8200", tokenPath: /vault/secrets/token}
+builder: # whatever keeps the token fresh, such as the Vault agent
+  extraVolumes: [{name: vault-token, csi: {driver: secrets-store.csi.k8s.io, readOnly: true, volumeAttributes: {secretProviderClass: oci-sync}}}]
+  extraVolumeMounts: [{name: vault-token, mountPath: /vault/secrets, readOnly: true}]
+networkPolicy: # these and nothing else
+  postgres: {to: [{ipBlock: {cidr: 10.0.0.5/32}}], ports: [5432]}
+  registry: {to: [{ipBlock: {cidr: 10.0.1.5/32}}], ports: [443]}
+  proxy: {to: [{ipBlock: {cidr: 10.0.2.5/32}}], ports: [3128]}
+  ldap: {to: [{ipBlock: {cidr: 10.0.3.5/32}}], ports: [636]}
+  vault: {to: [{ipBlock: {cidr: 10.0.4.5/32}}], ports: [8200]}
+podMonitor: {enabled: true}
+prometheusRule: {enabled: true}

@@ -1,0 +1,24 @@
+{{/* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{/* The fields of the admission predicate, read from its JSON schema
+  (docs/attestation/admission-v1.schema.json) at build time, so that this table
+  cannot drift from it. */ -}}
+{{ $r := resources.Get "repo/docs/attestation/admission-v1.schema.json" -}}
+{{ if not $r -}}
+  {{ errorf "%s: attestation-fields: the schema is not mounted" .Position -}}
+{{ else -}}
+  {{ $s := $r | transform.Unmarshal -}}
+  {{ $p := $s.properties.predicate -}}
+  {{ $required := $p.required | default slice -}}
+  <table class="table">
+    <thead><tr><th>Field</th><th>Required</th><th>What</th></tr></thead>
+    <tbody>
+    {{ range $name, $f := $p.properties -}}
+      <tr>
+        <td><code>{{ $name }}</code></td>
+        <td>{{ if in $required $name }}yes{{ end }}</td>
+        <td>{{ with $f.description }}{{ . | $.Page.RenderString }}{{ end }}</td>
+      </tr>
+    {{ end -}}
+    </tbody>
+  </table>
+{{ end -}}

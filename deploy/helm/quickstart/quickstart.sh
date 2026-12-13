@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # OCI Sync on a test cluster, such as kind: ./quickstart.sh up | down | render
 # The minimal evaluation, with ../oci-sync/values-minimal.yaml: PostgreSQL and Zot,
-# nothing else. Not for production: ../oci-sync/README.md explains a real one.
+# nothing else. Not for production: https://oci-sync.github.io/oci-sync/latest/getting-started/helm/
+# explains a real one.
 set -eu
 cd "$(dirname "$0")"
 umask 077

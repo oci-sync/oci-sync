@@ -30,3 +30,16 @@ updates:
     groups:
       actions:
         update-types: [minor, patch]
+
+  # The documentation site: Hugo, Dart Sass, Redoc, markdownlint, Bootstrap and
+  # Font Awesome (npm), and the Docsy theme (a Hugo module).
+  - package-ecosystem: npm
+    directory: /docs
+    schedule: {interval: weekly}
+    groups:
+      docs-npm:
+        update-types: [minor, patch]
+
+  - package-ecosystem: gomod
+    directory: /docs
+    schedule: {interval: weekly}

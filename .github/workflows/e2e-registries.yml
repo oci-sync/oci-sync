@@ -38,7 +38,7 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      # Attestations are checked with the commands clusters and the README use.
+      # Attestations are checked with the commands clusters and the documentation use.
       - name: notation and cosign
         env:
           GOTOOLCHAIN: local

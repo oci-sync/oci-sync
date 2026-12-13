@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# lychee checks every link of the built site, internal ones with their #fragment
+# and external ones: make docs-check, and .github/workflows/docs.yml.
+include_fragments = true
+max_retries = 3
+timeout = 30
+accept = ["200..=299", "429"]
+exclude = [
+  # This repository and its site: the include and repo shortcodes check each path
+  # when the site is built, and a pull request's files are not on GitHub yet.
+  '^https://github\.com/oci-sync/oci-sync([/?#]|$)',
+  '^https://oci-sync\.github\.io/',
+  # Placeholders in examples.
+  '^https?://localhost([:/]|$)',
+  '^https?://([a-z0-9-]+\.)*example(\.com|\.org)?([:/]|$)',
+  '^https?://([a-z0-9-]+\.)*internal([:/]|$)',
+  '^https?://([a-z0-9-]+\.)*test([:/]|$)',
+]

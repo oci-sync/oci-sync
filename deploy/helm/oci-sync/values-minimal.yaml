@@ -11,7 +11,8 @@ registryHost: zot.oci-sync.svc:5000
 ca: {configMap: quickstart-ca, registry: ca.pem}
 
 # Every switch to a service outside, off. Turn one on, with what it needs, and
-# upgrade: the README says what each needs. Signing needs no migration either: a
+# upgrade: https://oci-sync.github.io/oci-sync/latest/concepts/switches/
+# says what each needs. Signing needs no migration either: a
 # backfill under Platform → Signing and trust signs what was admitted meanwhile.
 signing:
   enabled: false

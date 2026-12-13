@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"ocisync/internal/config"
+
 	"github.com/compose-spec/compose-go/v2/cli"
 	"github.com/compose-spec/compose-go/v2/types"
 )
@@ -228,20 +230,27 @@ func TestCompose(t *testing.T) {
 }
 
 // In production every address outside comes from .env; nothing else changes.
+// The production baseline, with the .env that the documentation shows.
 func TestComposeProduction(t *testing.T) {
 	dir, _ := devState(t)
-	env := map[string]string{"LDAP_ENABLED": "true", "EMAIL_ENABLED": "true", "SIGNING_ENABLED": "true", "ADMIN_PASSWORD_FILE": "/state/admin.pw", "IMAGE": "ghcr.io/oci-sync/oci-sync:1.2.3@sha256:" + strings.Repeat("a", 64), "STATE": "/srv/oci-sync/state", "APP_UID": "990", "APP_GID": "990",
-		"API_LISTEN": "0.0.0.0:443", "REGISTRY_HOST": "registry.internal", "REGISTRY_USER": "robot", "LDAP_URL": "ldaps://ldap.corp.example",
-		"LDAP_BIND_DN": "cn=oci-sync,dc=corp", "LDAP_BASE_DN": "dc=corp", "LDAP_USER_FILTER": "(&(objectClass=person)(uid=%s))", "SMTP_HOST": "smtp.corp.example",
-		"SMTP_PORT": "587", "SMTP_FROM": "oci-sync@corp.example", "BAO_ADDR": "https://vault.corp.example:8200", "PROXY_URL": "http://proxy.corp.example:3128",
-		"DIRECT": "false", "ATTESTATION_FORMATS": "notation"}
+	raw, err := os.ReadFile("compose/production.env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		line, _, _ = strings.Cut(line, " #")
+		if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok && !strings.HasPrefix(k, "#") {
+			env[k] = v
+		}
+	}
 	p := compose(t, dir, env, "signing")
 	api, b, agent := p.Services["api"], p.Services["builder"], p.Services["openbao-agent"]
 	for s, want := range map[*types.ServiceConfig]map[string]string{
-		&api: {"OCISYNC_REGISTRY_HOST": "registry.internal", "OCISYNC_LDAP_URL": "ldaps://ldap.corp.example", "OCISYNC_LDAP_BIND_DN": "cn=oci-sync,dc=corp",
-			"OCISYNC_LDAP_BASE_DN": "dc=corp", "OCISYNC_LDAP_USER_FILTER": "(&(objectClass=person)(uid=%s))", "OCISYNC_LDAP_ENABLED": "true", "OCISYNC_LDAP_CA_FILE": "/state/ca.pem",
+		&api: {"OCISYNC_REGISTRY_HOST": "registry.internal", "OCISYNC_LDAP_URL": "ldaps://ldap.corp.example", "OCISYNC_LDAP_BIND_DN": "cn=oci-sync,ou=services,dc=corp,dc=example",
+			"OCISYNC_LDAP_BASE_DN": "ou=people,dc=corp,dc=example", "OCISYNC_LDAP_USER_FILTER": "(&(objectClass=person)(uid=%s))", "OCISYNC_LDAP_ENABLED": "true", "OCISYNC_LDAP_CA_FILE": "/state/ca.pem",
 			"OCISYNC_ADMIN_PASSWORD_FILE": "/state/admin.pw"},
-		&b: {"OCISYNC_REGISTRY_HOST": "registry.internal", "OCISYNC_REGISTRY_USER": "robot", "OCISYNC_SIGN_VAULT_ADDR": "https://vault.corp.example:8200",
+		&b: {"OCISYNC_REGISTRY_HOST": "registry.internal", "OCISYNC_REGISTRY_USER": "oci-sync", "OCISYNC_CLAMD_ADDRESS": "clamav:3310", "OCISYNC_SIGN_VAULT_ADDR": "https://vault.corp.example:8200",
 			"OCISYNC_SMTP_HOST": "smtp.corp.example", "OCISYNC_SMTP_PORT": "587", "OCISYNC_SMTP_FROM": "oci-sync@corp.example", "OCISYNC_PROXY_URL": "http://proxy.corp.example:3128",
 			"OCISYNC_FEEDS_DIRECT": "false", "OCISYNC_MAVEN_DIRECT": "false", "OCISYNC_ATTESTATION_FORMATS": "notation",
 			"OCISYNC_SIGNING_ENABLED": "true", "OCISYNC_SIGN_VAULT_TOKEN_PATH": "/agent/token", "OCISYNC_EMAIL_ENABLED": "true", "OCISYNC_SMTP_CA_FILE": "/state/ca.pem"},
@@ -267,16 +276,14 @@ func TestComposeProduction(t *testing.T) {
 		t.Errorf("%+v", api.Ports)
 	}
 	// Each OCISYNC_ variable is one the program reads.
-	src, err := os.ReadFile("../internal/config/config.go")
-	if err != nil {
-		t.Fatal(err)
+	known := map[string]bool{}
+	for _, v := range config.Vars {
+		known[v.Name] = true
 	}
 	for _, s := range p.Services {
 		for k := range s.Environment {
 			n, ok := strings.CutPrefix(k, "OCISYNC_")
-			base := strings.TrimSuffix(n, "_FILE")
-			reads := strings.Contains(string(src), `"`+n+`"`) || strings.Contains(string(src), `"`+base+`"`) || strings.Contains(string(src), `"OCISYNC_`+base+`"`)
-			if ok && !reads && n != "DATABASE_URL_FILE" {
+			if ok && !known[n] && !known[strings.TrimSuffix(n, "_FILE")] {
 				t.Errorf("%s: nothing reads %s", s.Name, k)
 			}
 		}

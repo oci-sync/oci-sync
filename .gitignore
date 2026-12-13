@@ -37,3 +37,10 @@ node_modules/
 /.devcontainer/
 /.claude/.cc-writes/
 /.claude/settings.local.json
+
+# The documentation site's build, cache and tools (docs/).
+/docs/public/
+/docs/resources/
+/docs/node_modules/
+/docs/.hugo_build.lock
+/docs/packages/hugoautogen/hugo_packagemeta.json

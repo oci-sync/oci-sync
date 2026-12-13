@@ -1,0 +1,20 @@
+{
+  "version": "1.0",
+  "trustPolicies": [
+    {
+      "name": "oci-sync",
+      "registryScopes": [
+        "*"
+      ],
+      "signatureVerification": {
+        "level": "strict"
+      },
+      "trustStores": [
+        "ca:oci-sync"
+      ],
+      "trustedIdentities": [
+        "x509.subject: C=CH, ST=ZH, O=Example, CN=OCI Sync 2026"
+      ]
+    }
+  ]
+}

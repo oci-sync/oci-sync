@@ -1,4 +1,5 @@
-# The README explains every setting. Secrets are never values: they come from
+# The comments here, README.md next to this file and the documentation,
+# https://oci-sync.github.io/oci-sync/latest/, explain every setting. Secrets are never values: they come from
 # Secrets that you create, and are mounted as files.
 
 image:
@@ -175,7 +176,7 @@ notifications:
 # clamd and freshclam here, or clamav.address names a clamd of yours. A platform
 # admin then switches scanning on, and sets its limits, in Platform settings.
 # Without either, it cannot be switched on and clamd is never contacted.
-# "Malware scanning" in the README explains it.
+# https://oci-sync.github.io/oci-sync/latest/guides/malware-scanning/ explains it.
 malwareScan:
   concurrency: 4 # files scanned at once, across every run; at most clamav.threads
   clamav:

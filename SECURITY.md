@@ -11,7 +11,7 @@ file are described in [security/](security/README.md).
 Every image and chart that OCI Sync releases is signed with **cosign keyless** by
 the release workflow of `github.com/oci-sync/oci-sync`, on its `vX.Y.Z` tag.
 
-<!-- verify-release: run by .github/workflows/release.yml, the same in README.md and SECURITY.md -->
+<!-- verify-release: run by .github/workflows/release.yml, the same in SECURITY.md and docs/content/security/verify-images.md -->
 ```sh
 cosign verify ghcr.io/oci-sync/oci-sync:X.Y.Z \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \

@@ -106,7 +106,7 @@ with the chain in `state/signing-chain.pem`.
 | `mail` | `dev` | reads mail at http://localhost:8025 | `SMTP_HOST` |
 | `openbao` | `signing` | key service | yours: `BAO_ADDR` |
 | `openbao-agent` | `signing` | keeps the builder's token fresh | the same, signed in to yours |
-| `clamav` | `malware` | clamd and freshclam, for [malware scanning](../../README.md#malware-scanning), with its signatures in `clamav-db` | the same, or yours: `CLAMD_ADDRESS` |
+| `clamav` | `malware` | clamd and freshclam, for [malware scanning](https://oci-sync.github.io/oci-sync/latest/guides/malware-scanning/), with its signatures in `clamav-db` | the same, or yours: `CLAMD_ADDRESS` |
 | `tool` | `tool` | one-off commands | the same |
 
 ## In production
@@ -115,86 +115,12 @@ The baseline is one host running PostgreSQL, the API and the builder, with your
 registry, directory, mail and OpenBao or Vault. It is a starting point, not high
 availability: for that, use [the chart](../helm/oci-sync/README.md).
 
-**1. The host.** Linux 6.7 or newer, so that the scanners are confined (see the
-[requirements](../../README.md#requirements)), 24 GB of memory and 620 GB of disk with
-the default cache. Create a user for OCI Sync, and a directory that only it can read:
-
-```sh
-sudo install -d -o oci-sync -g oci-sync -m 700 /srv/oci-sync/state
-sudo install -d -o oci-sync -g oci-sync -m 700 /srv/oci-sync/state/builder-data /srv/oci-sync/state/agent
-```
-
-**2. The image**, by digest, verified as [the README shows](../../README.md#install).
-
-**3. `.env`**, next to `compose.yaml`. Every variable has the evaluation value as
-default, and every service outside has its switch:
-
-```sh
-COMPOSE_PROJECT_NAME=oci-sync
-IMAGE=ghcr.io/oci-sync/oci-sync:X.Y.Z@sha256:...
-STATE=/srv/oci-sync/state
-APP_UID=...                                   # id -u oci-sync
-APP_GID=...
-API_LISTEN=0.0.0.0:443                        # where people reach it
-REGISTRY_HOST=registry.internal
-REGISTRY_USER=oci-sync
-ADMIN_USERNAME=breakglass                     # the local account, for when the directory fails
-ADMIN_PASSWORD_FILE=/state/admin.pw
-LDAP_ENABLED=true
-LDAP_URL=ldaps://ldap.corp.example
-LDAP_BIND_DN=cn=oci-sync,ou=services,dc=corp,dc=example
-LDAP_BASE_DN=ou=people,dc=corp,dc=example
-LDAP_USER_FILTER=(&(objectClass=person)(uid=%s))
-EMAIL_ENABLED=true
-SMTP_HOST=smtp.corp.example
-SMTP_PORT=587
-SMTP_FROM=oci-sync@corp.example
-WEBHOOKS_ENABLED=true
-SIGNING_ENABLED=true
-BAO_ADDR=https://vault.corp.example:8200
-PROXY_URL=http://proxy.corp.example:3128
-DIRECT=false                                  # databases and Maven through the proxy
-ATTESTATION_FORMATS=notation
-CLAMD_ADDRESS=clamav:3310                     # clamav (--profile malware) or your clamd; then switch scanning on in Platform settings
-```
-
-Any other setting of the [configuration](../../README.md#configuration) goes into a
-`compose.override.yaml` next to it, under `services: {builder: {environment: ...}}`.
-
-**4. The files in `STATE`**, owned by that user, mode 600, and an empty `done`, so that
-`init` leaves them as they are:
-
-| File | What |
-|---|---|
-| `pg.pw` | for the bundled PostgreSQL: the owner's password (mode 644: PostgreSQL reads it) |
-| `app.pw` | the password `migrate` gives the role `oci_sync`, the one in `app.url` |
-| `admin.pw` | the local administrator's password, 16 characters or more |
-| `owner.url`, `app.url` | `postgres://owner:...@postgres:5432/ocisync` and `postgres://oci_sync:...@postgres:5432/ocisync`, or your own database |
-| `hpke.pub`, `hpke.key` | the two halves that `docker compose run --rm tool keygen` prints |
-| `api.pem`, `api.key` | the API's certificate, from your CA |
-| `ca.pem` | the CAs of your registry, directory, mail and OpenBao |
-| `ldap.pw` | the bind password |
-| `zot.pw` | the password of `REGISTRY_USER` (the name comes from the test registry) |
-| `openbao-agent.hcl`, `openbao-role-id`, `openbao-secret-id` | the agent's configuration, as `dev.sh` writes it, and an AppRole that may only `update` `transit/sign/*` |
-
-**5. Start it.**
-
-```sh
-docker compose --profile signing up -d postgres openbao-agent api builder
-```
-
-Name the services: Zot and the development OpenBao are not started. With malware
-scanning, add `--profile malware` and `clamav`; air-gapped, its private mirror goes in
-`clamav.env` (see [Enable it](../../README.md#enable-it)). With your own
-database, run `docker compose run --rm --no-deps migrate` first, then leave `postgres`
-out and add `--no-deps`. Without a key service, leave `openbao-agent` out and set
-`SIGNING_ENABLED=false`.
+[Install with Docker Compose](https://oci-sync.github.io/oci-sync/latest/getting-started/compose/) has every step: the host,
+the image, the files in `STATE`, and the services to start. Its `.env` is
+[production.env](production.env): copy it to `.env`, next to `compose.yaml`, and
+change every value. Every variable has the evaluation value as default, and every
+service outside has its switch.
 
 **From an earlier version**, a key service, mail, webhooks and LDAP each need their
 switch now: without `SIGNING_ENABLED=true`, a builder with `BAO_ADDR` stops with a
 message that says so.
-
-**Backups**: `docker compose exec postgres pg_dump -U owner ocisync`, and the files in
-`STATE` other than `builder-data`, which holds only the cache. **Upgrades**: change
-`IMAGE`, then `docker compose run --rm migrate` and `docker compose up -d` for the same
-services. More in [Backup, upgrade, recovery](../../README.md#backup-upgrade-recovery).
