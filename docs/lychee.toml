@@ -2,7 +2,7 @@
 
 # lychee checks every link of the built site, internal ones with their #fragment
 # and external ones: make docs-check, and .github/workflows/docs.yml.
-include_fragments = true
+include_fragments = "anchor-only" # every #section of a link, internal and external
 max_retries = 3
 timeout = 30
 accept = ["200..=299", "429"]
