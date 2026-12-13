@@ -99,6 +99,9 @@
     "configMap": {
      "type": "string"
     },
+    "roots": {
+     "type": "string"
+    },
     "registry": {
      "type": "string"
     },

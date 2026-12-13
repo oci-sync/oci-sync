@@ -23,6 +23,7 @@ import (
 	"ocisync/internal/db/gen"
 	"ocisync/internal/egress"
 	"ocisync/internal/secrets"
+	"ocisync/internal/tlsroots"
 )
 
 // Events a project can subscribe to.
@@ -75,6 +76,7 @@ func NewMail(host string, port int, user, password string, implicit bool, ca []b
 			return nil, errors.New("the CA is not a PEM certificate")
 		}
 	}
+	tlsroots.Apply(t)
 	opts := []mail.Option{mail.WithPort(port), mail.WithTLSConfig(t), mail.WithTLSPolicy(mail.TLSMandatory), mail.WithTimeout(20 * time.Second)}
 	if implicit {
 		opts = append(opts, mail.WithSSL())

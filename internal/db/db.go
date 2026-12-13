@@ -16,12 +16,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-	_ "github.com/jackc/pgx/v5/stdlib" // database/sql driver for goose
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivermigrate"
 
 	"ocisync/internal/db/gen"
+	"ocisync/internal/tlsroots"
 )
 
 //go:embed migrations/*.sql
@@ -32,8 +33,30 @@ type Store struct {
 	*gen.Queries
 }
 
+// poolConfig parses a connection URL. TLS trusts the CAs of tlsroots, unless
+// the URL names its own with sslrootcert.
+func poolConfig(url string) (*pgxpool.Config, error) {
+	c, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, err
+	}
+	trust(&c.ConnConfig.Config)
+	return c, nil
+}
+
+func trust(c *pgconn.Config) {
+	tlsroots.Apply(c.TLSConfig)
+	for _, f := range c.Fallbacks {
+		tlsroots.Apply(f.TLSConfig)
+	}
+}
+
 func Open(ctx context.Context, url string) (*Store, error) {
-	pool, err := pgxpool.New(ctx, url)
+	cfg, err := poolConfig(url)
+	if err != nil {
+		return nil, fmt.Errorf("database: %w", err)
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("database: %w", err)
 	}
@@ -134,10 +157,12 @@ func ensureRole(ctx context.Context, conn *sql.DB, role, password string) error 
 }
 
 func provider(url string) (*sql.DB, *goose.Provider, error) {
-	conn, err := sql.Open("pgx", url)
+	cc, err := pgx.ParseConfig(url)
 	if err != nil {
 		return nil, nil, err
 	}
+	trust(&cc.Config)
+	conn := stdlib.OpenDB(*cc)
 	dir, err := fs.Sub(migrations, "migrations")
 	if err != nil {
 		return nil, nil, errors.Join(err, conn.Close())
@@ -150,7 +175,11 @@ func provider(url string) (*sql.DB, *goose.Provider, error) {
 }
 
 func migrateRiver(ctx context.Context, url string) error {
-	pool, err := pgxpool.New(ctx, url)
+	cfg, err := poolConfig(url)
+	if err != nil {
+		return err
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return err
 	}

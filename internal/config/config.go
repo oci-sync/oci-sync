@@ -138,6 +138,11 @@ func DatabaseURL() (string, error) {
 	return v, err
 }
 
+// CAFile names a PEM bundle of root CAs that every connection of every command
+// trusts besides the system's, such as an enterprise's. It is read before
+// anything else, so it is not part of Load.
+func CAFile() string { return os.Getenv("OCISYNC_CA_FILE") }
+
 // AppPassword is the password migrate gives the app role, if any.
 func AppPassword() (string, error) { return get("OCISYNC_APP_PASSWORD", "") }
 

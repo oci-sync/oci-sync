@@ -32,8 +32,12 @@ proxy:
   url: "" # http://proxy.corp.example:3128
 
 # Certificates of private CAs. Name the ConfigMap, and the key for each service.
+# roots: root CAs that every connection trusts besides the system's, from every
+# pod and the migration Job: your enterprise CA, often the only one needed. A
+# key for one service replaces both for that service.
 ca:
   configMap: ""
+  roots: ""
   registry: ""
   proxy: ""
   ldap: ""

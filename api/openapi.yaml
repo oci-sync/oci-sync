@@ -1254,7 +1254,7 @@ components:
         externalId: {type: string, maxLength: 1224}
         direct: {type: boolean, description: Skip the platform proxy}
         allowPrivate: {type: boolean, description: 'Permit private addresses. Direct access only.'}
-        ca: {type: string, maxLength: 65536, description: Custom CA as PEM. Replaces the system CAs.}
+        ca: {type: string, maxLength: 65536, description: Custom CA as PEM. Replaces the system CAs and those of OCISYNC_CA_FILE.}
     RegistryTestRequest:
       type: object
       required: [connection]

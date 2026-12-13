@@ -30,6 +30,9 @@ spec:
           securityContext: {{- include "oci-sync.containerSecurity" . | nindent 12 }}
           env:
             - {name: OCISYNC_DATABASE_URL_FILE, value: /etc/oci-sync/secret/DATABASE_URL}
+            {{- with .Values.ca.roots }}
+            - {name: OCISYNC_CA_FILE, value: {{ include "oci-sync.caPath" . | quote }}}
+            {{- end }}
           resources: {{- toYaml .Values.migrate.resources | nindent 12 }}
           volumeMounts:
             - {name: secret, mountPath: /etc/oci-sync/secret, readOnly: true}

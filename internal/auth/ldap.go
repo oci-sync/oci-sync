@@ -17,6 +17,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 
 	"ocisync/internal/config"
+	"ocisync/internal/tlsroots"
 )
 
 // Identity is a person as the directory describes them. Groups are the DNs
@@ -79,6 +80,7 @@ func NewLDAP(cfg config.LDAP) (*LDAP, error) {
 			return nil, fmt.Errorf("%s holds no PEM certificate", cfg.CAFile)
 		}
 	}
+	tlsroots.Apply(t)
 	return &LDAP{cfg: cfg, tls: t, host: u.Scheme}, nil
 }
 

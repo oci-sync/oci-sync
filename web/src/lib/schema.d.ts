@@ -1790,7 +1790,7 @@ export interface components {
             direct: boolean;
             /** @description Permit private addresses. Direct access only. */
             allowPrivate?: boolean;
-            /** @description Custom CA as PEM. Replaces the system CAs. */
+            /** @description Custom CA as PEM. Replaces the system CAs and those of OCISYNC_CA_FILE. */
             ca?: string;
         };
         RegistryTestRequest: {

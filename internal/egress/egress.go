@@ -22,6 +22,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"ocisync/internal/tlsroots"
 )
 
 var (
@@ -82,10 +84,7 @@ type Client struct {
 }
 
 func (f *Factory) Client(o Options) (*Client, error) {
-	pool, err := x509.SystemCertPool()
-	if err != nil {
-		pool = x509.NewCertPool()
-	}
+	pool := tlsroots.Pool()
 	if len(o.CA) > 0 {
 		pool = x509.NewCertPool()
 		if !pool.AppendCertsFromPEM(o.CA) {

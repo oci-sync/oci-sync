@@ -58,15 +58,18 @@ only the builder can decrypt them: the API gets the public half.
 oci-sync keygen > keys     # prints both halves; keep the private one in your vault
 kubectl create namespace oci-sync
 kubectl label namespace oci-sync pod-security.kubernetes.io/enforce=restricted
-DB='db.internal:5432/ocisync?sslmode=verify-full&sslrootcert=/etc/oci-sync/ca/db.pem'
+DB='db.internal:5432/ocisync?sslmode=verify-full'
 kubectl -n oci-sync create secret generic oci-sync-migrate --from-literal=DATABASE_URL="postgres://oci_sync_owner:...@$DB"
 kubectl -n oci-sync create secret generic oci-sync-api --from-literal=DATABASE_URL="postgres://oci_sync:...@$DB" \
   --from-literal=LDAP_BIND_PASSWORD=... --from-literal=HPKE_PUBLIC_KEY=... --from-literal=ADMIN_PASSWORD="$(cat password-file)"
 kubectl -n oci-sync create secret generic oci-sync-builder --from-literal=DATABASE_URL="postgres://oci_sync:...@$DB" \
   --from-literal=REGISTRY_USER=... --from-literal=REGISTRY_PASSWORD=... --from-literal=HPKE_PRIVATE_KEY=...
 kubectl -n oci-sync create secret tls oci-sync-tls --cert=tls.crt --key=tls.key
-kubectl -n oci-sync create configmap corp-ca --from-file=db.pem --from-file=registry.pem --from-file=ldap.pem --from-file=vault.pem
+kubectl -n oci-sync create configmap corp-ca --from-file=root.pem   # your enterprise root CA
 ```
+
+Every connection trusts the root CAs of `root.pem` besides the system's: see
+[Enterprise CA]({{< relref "/guides/enterprise-ca" >}}).
 
 To have these Secrets made from OpenBao, Vault or Delinea instead, see
 [Secrets]({{< relref "/guides/secrets" >}}).

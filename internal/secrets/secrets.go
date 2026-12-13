@@ -10,12 +10,15 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	vault "github.com/hashicorp/vault/api"
+
+	"ocisync/internal/tlsroots"
 )
 
 // MaxSize is the largest secret accepted. AWS KMS encrypts at most 4096 bytes.
@@ -105,6 +108,10 @@ func NewVaultTransit(addr, caFile, mount, key, tokenFile string) (*VaultTransit,
 		return nil, cfg.Error
 	}
 	cfg.Address = addr
+	// A CA file of its own replaces these.
+	if t, ok := cfg.HttpClient.Transport.(*http.Transport); ok {
+		tlsroots.Apply(t.TLSClientConfig)
+	}
 	if caFile != "" {
 		if err := cfg.ConfigureTLS(&vault.TLSConfig{CACert: caFile}); err != nil {
 			return nil, err

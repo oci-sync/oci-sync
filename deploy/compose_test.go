@@ -245,15 +245,17 @@ func TestComposeProduction(t *testing.T) {
 		}
 	}
 	p := compose(t, dir, env, "signing")
-	api, b, agent := p.Services["api"], p.Services["builder"], p.Services["openbao-agent"]
+	api, b, agent, mig := p.Services["api"], p.Services["builder"], p.Services["openbao-agent"], p.Services["migrate"]
 	for s, want := range map[*types.ServiceConfig]map[string]string{
 		&api: {"OCISYNC_REGISTRY_HOST": "registry.internal", "OCISYNC_LDAP_URL": "ldaps://ldap.corp.example", "OCISYNC_LDAP_BIND_DN": "cn=oci-sync,ou=services,dc=corp,dc=example",
 			"OCISYNC_LDAP_BASE_DN": "ou=people,dc=corp,dc=example", "OCISYNC_LDAP_USER_FILTER": "(&(objectClass=person)(uid=%s))", "OCISYNC_LDAP_ENABLED": "true", "OCISYNC_LDAP_CA_FILE": "/state/ca.pem",
-			"OCISYNC_ADMIN_PASSWORD_FILE": "/state/admin.pw"},
+			"OCISYNC_ADMIN_PASSWORD_FILE": "/state/admin.pw", "OCISYNC_CA_FILE": "/state/ca.pem"},
+		&mig: {"OCISYNC_CA_FILE": "/state/ca.pem"},
 		&b: {"OCISYNC_REGISTRY_HOST": "registry.internal", "OCISYNC_REGISTRY_USER": "oci-sync", "OCISYNC_CLAMD_ADDRESS": "clamav:3310", "OCISYNC_SIGN_VAULT_ADDR": "https://vault.corp.example:8200",
 			"OCISYNC_SMTP_HOST": "smtp.corp.example", "OCISYNC_SMTP_PORT": "587", "OCISYNC_SMTP_FROM": "oci-sync@corp.example", "OCISYNC_PROXY_URL": "http://proxy.corp.example:3128",
 			"OCISYNC_FEEDS_DIRECT": "false", "OCISYNC_MAVEN_DIRECT": "false", "OCISYNC_ATTESTATION_FORMATS": "notation",
-			"OCISYNC_SIGNING_ENABLED": "true", "OCISYNC_SIGN_VAULT_TOKEN_PATH": "/agent/token", "OCISYNC_EMAIL_ENABLED": "true", "OCISYNC_SMTP_CA_FILE": "/state/ca.pem"},
+			"OCISYNC_SIGNING_ENABLED": "true", "OCISYNC_SIGN_VAULT_TOKEN_PATH": "/agent/token", "OCISYNC_EMAIL_ENABLED": "true", "OCISYNC_SMTP_CA_FILE": "/state/ca.pem",
+			"OCISYNC_CA_FILE": "/state/ca.pem"},
 		&agent: {"BAO_ADDR": "https://vault.corp.example:8200"},
 	} {
 		for k, v := range want {

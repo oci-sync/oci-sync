@@ -588,6 +588,37 @@ func TestOptions(t *testing.T) {
 	}
 }
 
+// ca.roots reaches every pod and the migration Job, from the CA ConfigMap.
+func TestEnterpriseCA(t *testing.T) {
+	envOf := func(c corev1.Container) map[string]string {
+		out := map[string]string{}
+		for _, e := range c.Env {
+			out[e.Name] = e.Value
+		}
+		return out
+	}
+	off := load(t, base)
+	for _, c := range []corev1.Container{off.api.Spec.Template.Spec.Containers[0], off.bld.Spec.Template.Spec.Containers[0], off.mig.Spec.Template.Spec.Containers[0]} {
+		if _, ok := envOf(c)["OCISYNC_CA_FILE"]; ok {
+			t.Errorf("%s: OCISYNC_CA_FILE without ca.roots", c.Name)
+		}
+	}
+	r := load(t, base+`ca: {configMap: corp-ca, roots: root.pem, ldap: ldap.pem}`)
+	for _, spec := range []corev1.PodSpec{r.api.Spec.Template.Spec, r.bld.Spec.Template.Spec, r.mig.Spec.Template.Spec} {
+		c := spec.Containers[0]
+		if got := envOf(c)["OCISYNC_CA_FILE"]; got != "/etc/oci-sync/ca/root.pem" {
+			t.Errorf("%s: OCISYNC_CA_FILE=%q", c.Name, got)
+		}
+		if !slices.ContainsFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool { return m.Name == "ca" && m.MountPath == "/etc/oci-sync/ca" }) ||
+			!slices.ContainsFunc(spec.Volumes, func(v corev1.Volume) bool { return v.ConfigMap != nil && v.ConfigMap.Name == "corp-ca" }) {
+			t.Errorf("%s: the CA ConfigMap is not mounted", c.Name)
+		}
+	}
+	if envOf(r.api.Spec.Template.Spec.Containers[0])["OCISYNC_LDAP_CA_FILE"] != "" {
+		t.Error("LDAP's own CA without auth.ldap.enabled")
+	}
+}
+
 // The Helm installation page creates the Secrets the chart expects, and shows
 // the values that TestHelmExamples renders.
 func TestHelmGuide(t *testing.T) {

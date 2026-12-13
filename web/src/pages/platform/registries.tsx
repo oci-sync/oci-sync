@@ -81,7 +81,7 @@ function RegistryDialog({ reg, close }: { reg?: S['Registry']; close: () => void
           <Field label="Parallel pulls">{(a) => <Input {...a} type="number" min={1} max={50} required value={par} onChange={(e) => setPar(e.target.value)} />}</Field>
         </div>
         {c.direct && <Check label="Allow private addresses" hint="For a registry inside your network" checked={!!c.allowPrivate} onChange={(e) => put({ allowPrivate: e.target.checked || undefined })} />}
-        <Check label="Custom CA" hint="It replaces the system CAs" checked={ownCA} onChange={(e) => { setOwnCA(e.target.checked); put({ ca: e.target.checked ? c.ca ?? '' : undefined }) }} />
+        <Check label="Custom CA" hint="Only these are trusted for this registry: neither the system CAs nor the platform's root CAs" checked={ownCA} onChange={(e) => { setOwnCA(e.target.checked); put({ ca: e.target.checked ? c.ca ?? '' : undefined }) }} />
         {ownCA && <Field label="CA certificates (PEM)" required>{(a) => <Textarea {...a} className="font-mono" spellCheck={false} maxLength={65536} value={c.ca ?? ''} onChange={(e) => put({ ca: e.target.value })} />}</Field>}
         {reg && <Check label="Enabled" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />}
         <div className="space-y-3 rounded-lg border p-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-sm font-medium">Connection test</p><p className="text-sm text-muted">{changed ? 'Needed before saving' : 'Nothing changed, so none is needed'}</p></div><Button variant="outline" busy={testing} disabled={!c.url.trim()} onClick={run}>Test connection</Button></div>

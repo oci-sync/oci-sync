@@ -24,6 +24,9 @@ x-app: &app
 x-common: &common
   OCISYNC_DATABASE_URL_FILE: /state/app.url
   OCISYNC_REGISTRY_HOST: ${REGISTRY_HOST:-zot.test:5000}
+  # Root CAs that every connection trusts besides the system's: your enterprise
+  # CA, such as /state/ca.pem.
+  OCISYNC_CA_FILE: ${CA_FILE:-}
 
 services:
   # Builds the image from this checkout the first time, unless IMAGE names one.
@@ -60,7 +63,7 @@ services:
     <<: *app
     restart: "no"
     command: ["migrate", "oci_sync"]
-    environment: {OCISYNC_DATABASE_URL_FILE: /state/owner.url, OCISYNC_APP_PASSWORD_FILE: /state/app.pw}
+    environment: {OCISYNC_DATABASE_URL_FILE: /state/owner.url, OCISYNC_APP_PASSWORD_FILE: /state/app.pw, OCISYNC_CA_FILE: "${CA_FILE:-}"}
     volumes: ["${STATE:-state}:/state:ro"]
     depends_on: {postgres: {condition: service_healthy}}
 

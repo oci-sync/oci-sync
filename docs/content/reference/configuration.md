@@ -27,6 +27,7 @@ Both read these.
 | Variable | Type | Default | From a file | Description |
 |---|---|---|---|---|
 | `OCISYNC_DATABASE_URL` | URL |  | `OCISYNC_DATABASE_URL_FILE`, best | PostgreSQL, as the service role, not the owner. Required. `oci-sync migrate` takes the owner's instead. |
+| `OCISYNC_CA_FILE` | file path |  | no | Root CAs, PEM, that every connection trusts besides the system's: your enterprise CA. `oci-sync migrate` reads it as well. A service's own CA, such as `OCISYNC_LDAP_CA_FILE`, replaces both for that service. See [Enterprise CA]({{< relref "/guides/enterprise-ca" >}}). |
 | `OCISYNC_REGISTRY_HOST` | host | `registry.internal` | `OCISYNC_REGISTRY_HOST_FILE` | The internal registry. |
 | `OCISYNC_METRICS_LISTEN` | address | `:9090` | `OCISYNC_METRICS_LISTEN_FILE` | Serves `/metrics`, `/healthz` and `/readyz`. Never expose it. |
 | `OCISYNC_SECRETS_PROVIDER` | `hpke`, `vault` or `awskms` | `hpke` | `OCISYNC_SECRETS_PROVIDER_FILE` | How registry credentials are encrypted. `hpke`: the API has the public half, the builder the private one. `vault`: Vault or OpenBao transit, the API encrypts and the builder decrypts. `awskms`: AWS KMS. See [Secrets]({{< relref "/guides/secrets" >}}). |

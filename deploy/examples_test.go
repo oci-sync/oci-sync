@@ -31,7 +31,7 @@ func TestHelmExamples(t *testing.T) {
 	for _, e := range r.bld.Spec.Template.Spec.Containers[0].Env {
 		env = append(env, e.Name+"="+e.Value)
 	}
-	for _, want := range []string{"OCISYNC_SIGN_VAULT_TOKEN_PATH=/vault/secrets/token", "OCISYNC_SIGN_VAULT_CA_FILE=/etc/oci-sync/ca/vault.pem", "OCISYNC_PROXY_URL=http://proxy.corp.example:3128", "OCISYNC_REGISTRY_CA_FILE=/etc/oci-sync/ca/registry.pem"} {
+	for _, want := range []string{"OCISYNC_SIGN_VAULT_TOKEN_PATH=/vault/secrets/token", "OCISYNC_CA_FILE=/etc/oci-sync/ca/root.pem", "OCISYNC_PROXY_URL=http://proxy.corp.example:3128"} {
 		if !slices.Contains(env, want) {
 			t.Errorf("%s is missing from %v", want, env)
 		}

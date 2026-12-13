@@ -12,10 +12,41 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"ocisync/internal/tlsroots"
 )
 
 func caOf(s *httptest.Server) []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw})
+}
+
+// A CA added at startup, such as an enterprise's root, is trusted by every
+// client, besides the system's.
+func TestTrustsAddedRoots(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }))
+	defer srv.Close()
+	t.Cleanup(tlsroots.ForgetForTests)
+	f := (&Factory{}).AllowLoopbackForTests()
+	get := func() error {
+		c, err := f.Client(Options{Direct: true})
+		if err != nil {
+			return err
+		}
+		resp, err := c.Get(srv.URL)
+		if err == nil {
+			resp.Body.Close()
+		}
+		return err
+	}
+	if get() == nil {
+		t.Fatal("trusted before the CA was added")
+	}
+	if _, err := tlsroots.Add(caOf(srv)); err != nil {
+		t.Fatal(err)
+	}
+	if err := get(); err != nil {
+		t.Errorf("the added CA: %v", err)
+	}
 }
 
 func TestCheckAddr(t *testing.T) {

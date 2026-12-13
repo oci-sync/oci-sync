@@ -1930,7 +1930,7 @@ type RegistryConnection struct {
 	AllowPrivate *bool        `json:"allowPrivate,omitempty"`
 	Auth         RegistryAuth `json:"auth"`
 
-	// Ca Custom CA as PEM. Replaces the system CAs.
+	// Ca Custom CA as PEM. Replaces the system CAs and those of OCISYNC_CA_FILE.
 	Ca *string `json:"ca,omitempty"`
 
 	// Direct Skip the platform proxy

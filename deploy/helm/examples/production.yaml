@@ -8,7 +8,10 @@
 # image: {repository: registry.internal/platform/oci-sync, digest: "sha256:..."} # only for a copy of the image
 registryHost: registry.internal
 proxy: {url: "http://proxy.corp.example:3128"}
-ca: {configMap: corp-ca, registry: registry.pem, ldap: ldap.pem, signVault: vault.pem}
+# The enterprise root CA, trusted by every connection: PostgreSQL, the registry,
+# the directory, Vault and the proxy. ca.registry, ca.ldap and the like name a
+# CA for one service, when its certificate comes from another one.
+ca: {configMap: corp-ca, roots: root.pem}
 auth:
   admin: {username: breakglass} # the local account, for when the directory fails
   ldap:

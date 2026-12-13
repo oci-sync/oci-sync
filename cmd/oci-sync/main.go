@@ -21,6 +21,7 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	vault "github.com/hashicorp/vault/api"
@@ -47,6 +48,7 @@ import (
 	"ocisync/internal/secrets"
 	"ocisync/internal/signing"
 	"ocisync/internal/target"
+	"ocisync/internal/tlsroots"
 	"ocisync/internal/ui"
 	"ocisync/internal/vulndb"
 )
@@ -69,6 +71,13 @@ func main() {
 	defer stop()
 	args := os.Args[1:]
 	var err error
+	// The scan child makes no connection.
+	if len(args) > 0 && args[0] != scan.ChildArg {
+		if err = trustCAs(); err != nil {
+			slog.Error("failed", "error", err)
+			os.Exit(1)
+		}
+	}
 	switch {
 	case len(args) == 1 && args[0] == "api":
 		err = runAPI(ctx)
@@ -94,6 +103,25 @@ func main() {
 		slog.Error("failed", "error", err)
 		os.Exit(1)
 	}
+}
+
+// trustCAs adds OCISYNC_CA_FILE to the CAs that every connection trusts, before
+// any is made.
+func trustCAs() error {
+	f := config.CAFile()
+	if f == "" {
+		return nil
+	}
+	b, err := os.ReadFile(f)
+	if err != nil {
+		return fmt.Errorf("OCISYNC_CA_FILE: %w", err)
+	}
+	n, err := tlsroots.Add(b)
+	if err != nil {
+		return fmt.Errorf("OCISYNC_CA_FILE: %s: %w", f, err)
+	}
+	slog.Info("trusting more root CAs", "file", f, "certificates", n)
+	return nil
 }
 
 func runMigrate(ctx context.Context, args []string) error {
@@ -340,7 +368,13 @@ func decrypter(ctx context.Context, c config.Secrets) (secrets.Decrypter, error)
 }
 
 func awsKMS(ctx context.Context, c config.Secrets) (secrets.AWSKMS, error) {
-	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(c.KMSRegion))
+	hc := awshttp.NewBuildableClient().WithTransportOptions(func(t *http.Transport) {
+		if t.TLSClientConfig == nil {
+			t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+		}
+		tlsroots.Apply(t.TLSClientConfig)
+	})
+	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(c.KMSRegion), awsconfig.WithHTTPClient(hc))
 	return secrets.AWSKMS{Client: kms.NewFromConfig(cfg), KeyID: c.KMSKeyID}, err
 }
 

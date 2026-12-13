@@ -4,12 +4,16 @@ package db_test
 
 import (
 	"context"
+	"crypto/x509"
 	"database/sql"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
 	"ocisync/internal/db"
 	"ocisync/internal/dbtest"
+	"ocisync/internal/tlsroots"
 )
 
 // snapshot describes our schema, without goose's and River's own tables.
@@ -66,5 +70,59 @@ func TestMigrationsRollBack(t *testing.T) {
 	}
 	if again := snapshot(t, conn); !slices.Equal(full, again) {
 		t.Error("reapplying gives a different schema")
+	}
+}
+
+// TLS to PostgreSQL trusts the CAs added at startup, unless the URL names its
+// own with sslrootcert.
+func TestTLSTrustsAddedRoots(t *testing.T) {
+	t.Cleanup(tlsroots.ForgetForTests)
+	chain, err := os.ReadFile("../../examples/signing/example-chain.pem")
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := filepath.Join(t.TempDir(), "root.pem")
+	if err := os.WriteFile(own, chain, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	roots := func(url string) []*x509.CertPool {
+		c, err := db.PoolConfig(url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []*x509.CertPool
+		if c.ConnConfig.TLSConfig != nil {
+			out = append(out, c.ConnConfig.TLSConfig.RootCAs)
+		}
+		for _, f := range c.ConnConfig.Fallbacks {
+			if f.TLSConfig != nil {
+				out = append(out, f.TLSConfig.RootCAs)
+			}
+		}
+		return out
+	}
+	full := "postgres://app@db.corp.example/ocisync?sslmode=verify-full"
+	if r := roots(full); len(r) != 1 || r[0] != nil {
+		t.Fatalf("before: %v", r)
+	}
+	if _, err := tlsroots.Add(chain); err != nil {
+		t.Fatal(err)
+	}
+	for _, url := range []string{full, "postgres://app@db.corp.example/ocisync"} { // the default, prefer, falls back
+		r := roots(url)
+		if len(r) == 0 {
+			t.Errorf("%s: no TLS", url)
+		}
+		for _, p := range r {
+			if p == nil || !p.Equal(tlsroots.Pool()) {
+				t.Errorf("%s: the added CAs are not trusted", url)
+			}
+		}
+	}
+	if r := roots(full + "&sslrootcert=" + own); len(r) != 1 || r[0] == nil || r[0].Equal(tlsroots.Pool()) {
+		t.Error("sslrootcert is not the only CA")
+	}
+	if r := roots("postgres://app@db.corp.example/ocisync?sslmode=disable"); len(r) != 0 {
+		t.Errorf("disable: %v", r)
 	}
 }
