@@ -12,7 +12,7 @@
 
 baseURL: http://localhost:1313/
 title: OCI Sync
-languageCode: en-us
+locale: en-US
 enableRobotsTXT: true
 disableKinds: [taxonomy, term]
 
