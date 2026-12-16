@@ -1,6 +1,18 @@
-# OCI Sync
+<p align="center">
+  <img src="web/public/favicon.svg" alt="OCI Sync logo" width="96" height="96">
+</p>
 
-**Keep your registry. Prove that every image passed your rules.**
+<h1 align="center">OCI Sync</h1>
+
+<p align="center"><strong>Keep your registry. Prove that every image passed your rules.</strong></p>
+
+<p align="center">
+  <a href="go.mod"><img alt="Go version" src="https://img.shields.io/github/go-mod/go-version/oci-sync/oci-sync"></a>
+  <a href="https://oci-sync.github.io/oci-sync/"><img alt="Documentation" src="https://img.shields.io/badge/docs-oci--sync.github.io-0b6e8f"></a>
+  <a href="https://github.com/oci-sync/oci-sync/actions/workflows/e2e-registries.yml"><img alt="Registries" src="https://github.com/oci-sync/oci-sync/actions/workflows/e2e-registries.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/oci-sync/oci-sync/actions/workflows/image-scan.yml"><img alt="Image scan" src="https://github.com/oci-sync/oci-sync/actions/workflows/image-scan.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/oci-sync/oci-sync/actions/workflows/docs.yml"><img alt="Docs" src="https://github.com/oci-sync/oci-sync/actions/workflows/docs.yml/badge.svg?branch=main"></a>
+</p>
 
 OCI Sync is a layer **in front of your registry**. It brings container images and Helm
 charts from outside into the registry you already run, whether Harbor, Zot,
@@ -10,13 +22,66 @@ every Critical and High finding was accepted by a risk manager, and it was signe
 your key. Each image carries a signed attestation of that decision, which clusters can
 require. The digest stays what it is upstream.
 
-```text
-upstream registries ──pull──▶ builder: scan ▶ gate ▶ sign ──push──▶ registry.internal
-                                 │
-     people ──HTTPS──▶ api ── PostgreSQL
+```mermaid
+flowchart LR
+  up["Upstream registries<br/>Docker Hub, Quay, GHCR, ..."]
+  subgraph ocisync["OCI Sync"]
+    api["api<br/>web interface, REST API"]
+    b["builder<br/>scan, gate, sign"]
+    pg[("PostgreSQL<br/>state, job queue")]
+  end
+  reg["Your registry<br/>Harbor, Zot, ECR, ..."]
+  people["People"] -- HTTPS --> api
+  up -- pull --> b
+  b -- push --> reg
+  api --> pg
+  b --> pg
+  k8s["Clusters"] -- "pull, verify the attestation" --> reg
 ```
 
+## What it does
+
+* **Gates every image.** A scan that is complete, with fresh vulnerability databases;
+  every Critical and High finding accepted; the upstream vendor's signature, where a
+  trust policy asks for one; and, if switched on, a [ClamAV](https://www.clamav.net)
+  malware scan of every layer. What fails is never pushed, and the reason is recorded.
+* **Separates duties.** Developers request risk acceptances; a risk manager who is not
+  the requester decides, and a known exploited CVE needs two. Acceptances expire, and
+  Critical residual risk is never accepted. Every decision is in the audit log.
+* **Writes the evidence next to the image**, as OCI referrers: a CycloneDX SBOM (SPDX
+  too, if asked), the scan reports, the accepted risks as OpenVEX, and an admission
+  attestation that lists each gate and its result.
+* **Signs with your key**, kept in OpenBao or Vault, AWS KMS, Azure Key Vault or a
+  PKCS#11 HSM, where it never leaves: images with Notation, their attestations with
+  Notation, cosign or both.
+* **Lets clusters check it.** Ready-made policies for Kyverno, Ratify and `notation`
+  admit only images that OCI Sync admitted. Attestations are short-lived, 30 days by
+  default, so a revoked acceptance reaches the cluster when the last one expires.
+* **Works with any OCI registry**, through the standard Distribution API only: nothing
+  to migrate, and no lock-in.
+* **Fits a locked-down network.** Only the builder talks to the outside, over HTTPS,
+  through your proxy, with a firewall allowlist it keeps up to date. The scanners run
+  without credentials in a confined child process. Prometheus metrics and alerts come
+  with the chart.
+
+## How it works
+
+OCI Sync is one binary in several roles. The **api** serves the web interface and the
+REST API, and cannot reach upstream registries. The **builder** pulls, scans, judges,
+signs and pushes, on the schedule of each sync rule. **PostgreSQL** holds the state and
+the job queue. [Architecture](https://oci-sync.github.io/oci-sync/latest/concepts/architecture/)
+and [Gates](https://oci-sync.github.io/oci-sync/latest/concepts/gates/) explain it in
+detail.
+
 ## Try it in 5 minutes
+
+> [!WARNING]
+> **A demo, not an installation.** This runs OCI Sync in evaluation mode on your own
+> machine, to see what it does. Do not use it for production: nothing is signed, so
+> clusters cannot verify what was admitted; the administrator is the only account and
+> accepts their own risks, so there is no separation of duties; and the registry is a
+> test Zot with a self-signed certificate. For a real installation, see
+> [Install](#install).
 
 OCI Sync, PostgreSQL and a [Zot](https://zotregistry.dev) registry as the internal one,
 nothing else. It needs Docker with Compose v2.
@@ -33,9 +98,19 @@ rule, for example `library/alpine` with tags `^3\.20$`. The first scan waits for
 4 GB of vulnerability databases. What passes the gate is pushed to the Zot at
 `localhost:5000`, with its SBOM, VEX and admission attestation.
 
-This is evaluation mode: every service outside is switched off, and nothing is signed.
 [The 5-minute trial](https://oci-sync.github.io/oci-sync/latest/getting-started/try/) says
-what that means, and how to go further.
+more about evaluation mode, and how to turn signing on in it.
+
+## Install
+
+| Target | For | Guide |
+|---|---|---|
+| Kubernetes, with the Helm chart | Production, the recommended target | [Install with Helm](https://oci-sync.github.io/oci-sync/latest/getting-started/helm/) |
+| One Docker host, with Compose | Smaller installations | [Install with Docker Compose](https://oci-sync.github.io/oci-sync/latest/getting-started/compose/) |
+
+Both run the same image. You bring PostgreSQL 17, your registry, and, to sign, a key
+service. The [requirements](https://oci-sync.github.io/oci-sync/latest/getting-started/#requirements)
+list everything.
 
 ## Documentation
 
@@ -69,7 +144,15 @@ policies are in [examples/](examples/).
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md): a change that users can see updates the
-documentation with it. Report vulnerabilities as
-[SECURITY.md](SECURITY.md) says. OCI Sync is licensed under the
-[Apache License 2.0](LICENSE).
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build and
+test, and asks that a change users can see updates the documentation with it.
+
+## Security
+
+Report vulnerabilities privately, as [SECURITY.md](SECURITY.md) says. To verify OCI
+Sync's own images and chart before you run them, see
+[Verify OCI Sync's images](https://oci-sync.github.io/oci-sync/latest/security/verify-images/).
+
+## License
+
+OCI Sync is licensed under the [Apache License 2.0](LICENSE).
