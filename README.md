@@ -69,7 +69,7 @@ policies are in [examples/](examples/).
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md): every commit is signed off (DCO), and a change
-that users can see updates the documentation with it. Report vulnerabilities as
+See [CONTRIBUTING.md](CONTRIBUTING.md): a change that users can see updates the
+documentation with it. Report vulnerabilities as
 [SECURITY.md](SECURITY.md) says. OCI Sync is licensed under the
 [Apache License 2.0](LICENSE).

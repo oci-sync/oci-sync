@@ -20,35 +20,11 @@ can be merged.
   Generated files (sqlc, oapi-codegen, openapi-typescript) and code under
   `third_party/` keep their own headers.
 
-## Developer Certificate of Origin (DCO)
+## License
 
 OCI Sync is licensed under the [Apache License 2.0](LICENSE). We don't ask
-for a contributor license agreement. Instead, every commit must be signed off
-under the [Developer Certificate of Origin 1.1](https://developercertificate.org/).
-By signing off, you certify that you wrote the change, or otherwise have the
-right to submit it under the project's license.
-
-You sign off by adding a `Signed-off-by` line with your real name and email
-to the commit message. `git commit -s` does this for you:
-
-```sh
-git commit -s -m "Explain what the change does"
-```
-
-```
-Explain what the change does
-
-Signed-off-by: Jane Doe <jane.doe@example.com>
-```
-
-A CI check rejects a pull request if any of its commits lacks a
-`Signed-off-by` line. To fix commits you've already made:
-
-```sh
-git commit --amend -s --no-edit     # the last commit
-git rebase --signoff main           # every commit on your branch
-git push --force-with-lease
-```
+for a contributor license agreement: what you submit is licensed under it, as
+its section 5 says.
 
 ## Signed commits
 
@@ -63,8 +39,6 @@ git config --global commit.gpgsign true
 ```
 
 See GitHub's guide to [signing commits](https://docs.github.com/en/authentication/managing-commit-signature-verification/signing-commits).
-Sign-off (`-s`) and signing (`-S`) are different: the DCO check requires the
-first, and we ask for the second.
 
 ## Building and testing
 
