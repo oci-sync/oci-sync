@@ -14,8 +14,10 @@ services:
     volumes: ["${STATE:?}:/state:ro"]
     ports: ["127.0.0.1::5000"]
 
+  # Docker Hub's image, from Google's mirror of it: the same digest, without
+  # Docker Hub's sign-in, which has failed anonymous pulls in CI.
   distribution:
-    image: registry:3.1.4@sha256:638d463b27fba27db23aede408d3460dbf887a5062d5035d05cfeea5505df1e7
+    image: mirror.gcr.io/library/registry:3.1.4@sha256:638d463b27fba27db23aede408d3460dbf887a5062d5035d05cfeea5505df1e7
     environment:
       REGISTRY_HTTP_ADDR: ":5000"
       REGISTRY_HTTP_TLS_CERTIFICATE: /state/tls.pem
