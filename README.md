@@ -87,16 +87,36 @@ OCI Sync, PostgreSQL and a [Zot](https://zotregistry.dev) registry as the intern
 nothing else. It needs Docker with Compose v2.
 
 ```sh
-git clone https://github.com/oci-sync/oci-sync && cd oci-sync/deploy/compose
-docker compose up -d                     # builds the image the first time
-docker compose logs api | grep password  # the administrator's password, shown once
+# 1. Get the code.
+git clone https://github.com/oci-sync/oci-sync
+cd oci-sync/deploy/compose
+
+# 2. Start OCI Sync, PostgreSQL and Zot in the background.
+#    The first time, this builds the image: allow a few minutes. It also
+#    creates the demo's certificates, keys and passwords, in the Docker volume "state".
+docker compose up -d
+
+# 3. Check that api, builder, postgres and zot are running.
+#    init and migrate run once at the start, then stop: that is expected.
+docker compose ps
+
+# 4. Print the administrator's password. It is shown only at the first start.
+#    If nothing is printed, wait a few seconds and run it again.
+docker compose logs api | grep -o '"password":"[^"]*"'
 ```
 
-Sign in at `https://localhost:8443` as `admin`. Add `docker.io` under Platform → Source
-registries, create a project, allow the registry in its settings, and create a sync
-rule, for example `library/alpine` with tags `^3\.20$`. The first scan waits for about
-4 GB of vulnerability databases. What passes the gate is pushed to the Zot at
-`localhost:5000`, with its SBOM, VEX and admission attestation.
+Open `https://localhost:8443` and sign in as `admin` with that password. The browser
+warns about the certificate: it is the demo's own, and
+`docker compose cp api:/state/ca.pem .` gives you its CA to trust. Then:
+
+1. Platform → Source registries: add `docker.io`.
+2. Platform → Projects: create a project.
+3. In the project's settings, allow the registry.
+4. Create a sync rule, for example `library/alpine` with tags `^3\.20$`.
+
+The first scan waits for about 4 GB of vulnerability databases. What passes the gate is
+pushed to the Zot at `localhost:5000`, with its SBOM, VEX and admission attestation.
+`docker compose down` stops everything; add `-v` to delete its data too.
 
 [The 5-minute trial](https://oci-sync.github.io/oci-sync/latest/getting-started/try/) says
 more about evaluation mode, and how to turn signing on in it.
