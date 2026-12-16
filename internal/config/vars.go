@@ -53,6 +53,8 @@ var Vars = []Var{
 	{Name: "DATABASE_URL", Role: Both, Type: "URL", Secret: true, Doc: "PostgreSQL, as the service role, not the owner. Required. `oci-sync migrate` takes the owner's instead."},
 	{Name: "CA_FILE", Role: Both, Type: "file path", NoFile: true, See: &See{"Enterprise CA", "/guides/enterprise-ca"},
 		Doc: "Root CAs, PEM, that every connection trusts besides the system's: your enterprise CA. `oci-sync migrate` reads it as well. A service's own CA, such as `OCISYNC_LDAP_CA_FILE`, replaces both for that service."},
+	{Name: "LOG_LEVEL", Role: Both, Type: "`debug`, `info`, `warn` or `error`", Default: "info", NoFile: true,
+		Doc: "The least severe level logged. `warn` leaves out the line of each request. `oci-sync migrate` and the PKCS#11 sidecar read it as well."},
 	{Name: "REGISTRY_HOST", Role: Both, Type: "host", Default: "registry.internal", Doc: "The internal registry."},
 	{Name: "METRICS_LISTEN", Role: Both, Type: "address", Default: ":9090", Doc: "Serves `/metrics`, `/healthz` and `/readyz`. Never expose it."},
 	{Name: "SECRETS_PROVIDER", Role: Both, Type: "`hpke`, `vault` or `awskms`", Default: "hpke", See: secrets,

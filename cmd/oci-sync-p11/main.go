@@ -28,6 +28,7 @@ import (
 
 	"github.com/ThalesGroup/crypto11"
 
+	"ocisync/internal/config"
 	"ocisync/internal/signing"
 )
 
@@ -136,7 +137,12 @@ func run() error {
 }
 
 func main() {
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+	level, err := config.LogLevel()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
+	if err != nil {
+		slog.Error("failed", "error", err)
+		os.Exit(1)
+	}
 	if err := run(); err != nil {
 		slog.Error("failed", "error", err)
 		os.Exit(1)

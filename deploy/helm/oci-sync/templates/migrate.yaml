@@ -30,6 +30,7 @@ spec:
           securityContext: {{- include "oci-sync.containerSecurity" . | nindent 12 }}
           env:
             - {name: OCISYNC_DATABASE_URL_FILE, value: /etc/oci-sync/secret/DATABASE_URL}
+            - {name: OCISYNC_LOG_LEVEL, value: {{ .Values.logLevel | quote }}}
             {{- with .Values.ca.roots }}
             - {name: OCISYNC_CA_FILE, value: {{ include "oci-sync.caPath" . | quote }}}
             {{- end }}

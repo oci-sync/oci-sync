@@ -16,6 +16,10 @@ registryHost: registry.internal
 # workload identity). With ecr or gcp, leave both keys out of builder.secretKeys.
 registryAuth: basic
 
+# What the API, the builder, the migration Job and the PKCS#11 sidecar log:
+# debug, info, warn or error. warn leaves out the line of each request.
+logLevel: info
+
 # How source registry credentials are encrypted: hpke, vault or awskms.
 secretsProvider: hpke
 vault: # for secretsProvider: vault

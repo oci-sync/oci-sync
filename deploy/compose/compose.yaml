@@ -27,6 +27,8 @@ x-common: &common
   # Root CAs that every connection trusts besides the system's: your enterprise
   # CA, such as /state/ca.pem.
   OCISYNC_CA_FILE: ${CA_FILE:-}
+  # debug, info, warn or error.
+  OCISYNC_LOG_LEVEL: ${LOG_LEVEL:-info}
 
 services:
   # Builds the image from this checkout the first time, unless IMAGE names one.
@@ -63,7 +65,7 @@ services:
     <<: *app
     restart: "no"
     command: ["migrate", "oci_sync"]
-    environment: {OCISYNC_DATABASE_URL_FILE: /state/owner.url, OCISYNC_APP_PASSWORD_FILE: /state/app.pw, OCISYNC_CA_FILE: "${CA_FILE:-}"}
+    environment: {OCISYNC_DATABASE_URL_FILE: /state/owner.url, OCISYNC_APP_PASSWORD_FILE: /state/app.pw, OCISYNC_CA_FILE: "${CA_FILE:-}", OCISYNC_LOG_LEVEL: "${LOG_LEVEL:-info}"}
     volumes: ["${STATE:-state}:/state:ro"]
     depends_on: {postgres: {condition: service_healthy}}
 

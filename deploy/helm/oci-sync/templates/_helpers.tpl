@@ -80,6 +80,7 @@ livenessProbe: {httpGet: {path: /healthz, port: metrics}, periodSeconds: 10, tim
 {{- define "oci-sync.common" -}}
 REGISTRY_HOST: {{ .Values.registryHost | quote }}
 CA_FILE: {{ include "oci-sync.caPath" .Values.ca.roots | quote }}
+LOG_LEVEL: {{ .Values.logLevel | quote }}
 SECRETS_PROVIDER: {{ .Values.secretsProvider | quote }}
 {{- if eq .Values.secretsProvider "vault" }}
 VAULT_ADDR: {{ required "vault.addr is required" .Values.vault.addr | quote }}

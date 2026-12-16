@@ -78,6 +78,7 @@ spec:
             - {name: OCISYNC_P11_SOCKET, value: /run/oci-sync-p11/p11.sock}
             - {name: OCISYNC_P11_MODULE, value: {{ required "signing.pkcs11.module is required" $p11.module | quote }}}
             - {name: OCISYNC_P11_PIN_FILE, value: /etc/oci-sync/pin/PIN}
+            - {name: OCISYNC_LOG_LEVEL, value: {{ .Values.logLevel | quote }}}
           resources: {{- toYaml $p11.resources | nindent 12 }}
           volumeMounts:
             - {name: p11-socket, mountPath: /run/oci-sync-p11}

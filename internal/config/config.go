@@ -7,6 +7,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/netip"
 	"os"
@@ -142,6 +143,24 @@ func DatabaseURL() (string, error) {
 // trusts besides the system's, such as an enterprise's. It is read before
 // anything else, so it is not part of Load.
 func CAFile() string { return os.Getenv("OCISYNC_CA_FILE") }
+
+// LogLevel is the least severe level that a command logs: debug, info, warn or
+// error, info when unset. Logging starts before anything else, so it is not part
+// of Load.
+func LogLevel() (slog.Level, error) {
+	switch v := os.Getenv("OCISYNC_LOG_LEVEL"); v {
+	case "", "info":
+		return slog.LevelInfo, nil
+	case "debug":
+		return slog.LevelDebug, nil
+	case "warn":
+		return slog.LevelWarn, nil
+	case "error":
+		return slog.LevelError, nil
+	default:
+		return slog.LevelInfo, fmt.Errorf("OCISYNC_LOG_LEVEL: %q is not debug, info, warn or error", v)
+	}
+}
 
 // AppPassword is the password migrate gives the app role, if any.
 func AppPassword() (string, error) { return get("OCISYNC_APP_PASSWORD", "") }

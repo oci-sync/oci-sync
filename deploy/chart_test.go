@@ -242,7 +242,7 @@ func TestSecrets(t *testing.T) {
 					if regexp.MustCompile(`(PASSWORD|PRIVATE|SECRET|DATABASE_URL)$`).MatchString(e.Name) {
 						t.Errorf("%s %s: %s is not a file", name, n, e.Name)
 					}
-					if n == "api" && strings.Contains(e.Name, "PRIVATE_KEY") || n == "api" && strings.Contains(e.Name, "REGISTRY_PASSWORD") || n == "migrate" && e.Name != "OCISYNC_DATABASE_URL_FILE" {
+					if n == "api" && strings.Contains(e.Name, "PRIVATE_KEY") || n == "api" && strings.Contains(e.Name, "REGISTRY_PASSWORD") || n == "migrate" && !slices.Contains([]string{"OCISYNC_DATABASE_URL_FILE", "OCISYNC_CA_FILE", "OCISYNC_LOG_LEVEL"}, e.Name) {
 						t.Errorf("%s: %s gets %s", name, n, e.Name)
 					}
 				}
@@ -616,6 +616,44 @@ func TestEnterpriseCA(t *testing.T) {
 	}
 	if envOf(r.api.Spec.Template.Spec.Containers[0])["OCISYNC_LDAP_CA_FILE"] != "" {
 		t.Error("LDAP's own CA without auth.ldap.enabled")
+	}
+}
+
+// logLevel reaches every container that runs OCI Sync, and a role's env
+// overrides it for that role.
+func TestLogLevel(t *testing.T) {
+	level := func(c corev1.Container) string {
+		for _, e := range c.Env {
+			if e.Name == "OCISYNC_LOG_LEVEL" {
+				return e.Value
+			}
+		}
+		return ""
+	}
+	containers := func(r *release) []corev1.Container {
+		return append([]corev1.Container{r.api.Spec.Template.Spec.Containers[0], r.mig.Spec.Template.Spec.Containers[0]},
+			append(r.bld.Spec.Template.Spec.InitContainers, r.bld.Spec.Template.Spec.Containers...)...)
+	}
+	def := load(t, everything)
+	if len(def.bld.Spec.Template.Spec.InitContainers) != 1 {
+		t.Fatal("no PKCS#11 sidecar")
+	}
+	for _, c := range containers(def) {
+		if got := level(c); got != "info" {
+			t.Errorf("%s: OCISYNC_LOG_LEVEL=%q", c.Name, got)
+		}
+	}
+	for _, c := range containers(load(t, everything+"logLevel: warn\n")) {
+		if got := level(c); got != "warn" {
+			t.Errorf("%s: OCISYNC_LOG_LEVEL=%q", c.Name, got)
+		}
+	}
+	r := load(t, base+"logLevel: warn\nbuilder: {env: {LOG_LEVEL: debug}}\n")
+	if a, b := level(r.api.Spec.Template.Spec.Containers[0]), level(r.bld.Spec.Template.Spec.Containers[0]); a != "warn" || b != "debug" {
+		t.Errorf("api %q, builder %q", a, b)
+	}
+	if _, err := render(t, base+"logLevel: verbose\n"); err == nil {
+		t.Error("logLevel: verbose rendered")
 	}
 }
 

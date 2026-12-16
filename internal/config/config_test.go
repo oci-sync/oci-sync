@@ -4,6 +4,7 @@ package config
 
 import (
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -263,5 +264,21 @@ func TestSwitches(t *testing.T) {
 				t.Errorf("%+v", cfg)
 			}
 		})
+	}
+}
+
+// The log level is one of four names, info when unset.
+func TestLogLevel(t *testing.T) {
+	for v, want := range map[string]slog.Level{"": slog.LevelInfo, "debug": slog.LevelDebug, "info": slog.LevelInfo, "warn": slog.LevelWarn, "error": slog.LevelError} {
+		t.Setenv("OCISYNC_LOG_LEVEL", v)
+		if got, err := LogLevel(); err != nil || got != want {
+			t.Errorf("%q: %v %v", v, got, err)
+		}
+	}
+	for _, v := range []string{"DEBUG", "warning", "warn+2", "0"} {
+		t.Setenv("OCISYNC_LOG_LEVEL", v)
+		if _, err := LogLevel(); err == nil || !strings.Contains(err.Error(), "OCISYNC_LOG_LEVEL") {
+			t.Errorf("%q: %v", v, err)
+		}
 	}
 }

@@ -66,11 +66,15 @@ const usage = `usage: oci-sync <command>
 `
 
 func main() {
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+	level, err := config.LogLevel()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
+	if err != nil {
+		slog.Error("failed", "error", err)
+		os.Exit(1)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	args := os.Args[1:]
-	var err error
 	// The scan child makes no connection.
 	if len(args) > 0 && args[0] != scan.ChildArg {
 		if err = trustCAs(); err != nil {
