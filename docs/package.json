@@ -11,8 +11,8 @@
     "lint": "markdownlint-cli2"
   },
   "devDependencies": {
-    "hugo-extended": "0.172.1",
-    "markdownlint-cli2": "0.24.2",
+    "hugo-extended": "0.172.2",
+    "markdownlint-cli2": "0.25.0",
     "redoc": "2.5.4",
     "sass-embedded": "1.108.2"
   }
